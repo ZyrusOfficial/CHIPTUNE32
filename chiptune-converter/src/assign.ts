@@ -1,56 +1,279 @@
-// Giving the chosen notes to specific buzzers.
-// Any free buzzer would do (an interval set with at most K overlaps can always be coloured greedily by start time),
-// so the choice is free to be about sound: the melody stays on one buzzer, the bass stays on one buzzer, and a note
-// prefers the buzzer whose last note was closest in pitch.
+// Channel-Locked Auditory Stream Assignment + Transient Chiptune Drum Ducking.
 
-import type { Item, VNote } from './types';
+import { selectBest } from './flow';
+import { DRUM_MS, DrumHit, Role, VNote } from './types';
 
-const ORDER: Record<string, number> = { melody: 0, bass: 1, counter: 2, drum: 3, arp: 4, inner: 5 };
+export interface SchedItem {
+  start: number; // seconds
+  end: number;   // seconds
+  midi: number;
+  vel: number;   // 0..127 (mapped to 1..15 nibble by encode.ts)
+  role: Role;
+}
 
-export function assignBuzzers(items: Item[], k: number, toNotes: (it: Item) => VNote[]): { voices: VNote[][]; unplaced: Item[] } {
-  const sorted = [...items].sort((a, b) => a.start - b.start || ORDER[a.role] - ORDER[b.role] || b.weight - a.weight);
-  const voices: VNote[][] = Array.from({ length: Math.max(4, k) }, () => []);
-  const busyUntil = new Array<number>(k).fill(-Infinity);
-  const last: (Item | null)[] = new Array(k).fill(null);
-  let melodyB = -1;
-  let bassB = -1;
-  const pieceBuzzer = new Map<number, number>(); // note id -> buzzer that played its earlier piece
-  const unplaced: Item[] = [];
-  for (const it of sorted) {
-    let best = -1;
-    let bestCost = Infinity;
-    for (let b = 0; b < k; b++) {
-      if (busyUntil[b] > it.start) continue;
-      let c = 0;
-      const l = last[b];
-      if (!l) c += 0.5;
-      else {
-        c += Math.abs(l.midi - it.midi) * 0.06;
-        c += l.role === it.role ? -0.8 : 0.6;
-      }
-      if (pieceBuzzer.get(it.origId) === b && busyUntil[b] <= it.start) c -= 10; // continue a cut note where it was
-      if (b === melodyB) c += it.role === "melody" ? -20 : 2.5;
-      if (b === bassB) c += it.role === 'bass' ? -6 : 1.0;
-      if (it.role === 'drum') {
-        c += (b === melodyB ? 4 : 0) + (b === bassB ? 1 : 0);
-        c -= Math.min(2, (it.start - (busyUntil[b] === -Infinity ? it.start - 2000 : busyUntil[b])) / 1000);
-      }
-      if (c < bestCost) {
-        bestCost = c;
-        best = b;
-      }
-    }
-    if (best < 0) {
-      unplaced.push(it);
-      continue;
-    }
-    busyUntil[best] = it.end;
-    last[best] = it;
-    pieceBuzzer.set(it.origId, best);
-    if (it.role === 'melody') melodyB = best;
-    if (it.role === 'bass') bassB = best;
-    voices[best].push(...toNotes(it));
+const ROLE_PRIORITY: Record<Role, number> = {
+  melody: 1000,
+  bass: 320,
+  counter: 95,
+  inner: 45,
+  arp: 38,
+  drum: 60,
+};
+
+function nibbleToMidiVel(nibble: number): number {
+  return Math.max(1, Math.min(127, Math.round((Math.max(1, Math.min(15, nibble)) / 15) * 127)));
+}
+
+export function drumMidiVel(drumId: number, rawVel: number): number {
+  // Frequency-equalized drum loudness for passive buzzers (Kick full 15; Snare/Hat tamed near 2.4 kHz peak)
+  const base = [15, 10, 8, 13, 9, 10][drumId] ?? 10;
+  const scale = 0.85 + 0.18 * Math.max(0, Math.min(1, rawVel));
+  return nibbleToMidiVel(Math.round(base * scale));
+}
+
+export function selectBestItems(
+  items: SchedItem[],
+  K: number,
+): { kept: SchedItem[]; dropped: Record<Role, number> } {
+  const dropped: Record<Role, number> = { melody: 0, bass: 0, counter: 0, inner: 0, arp: 0, drum: 0 };
+  const valid = items
+    .filter((it) => Math.round(it.end * 1000) > Math.round(it.start * 1000))
+    .sort(
+      (a, b) =>
+        Math.round(a.start * 1000) - Math.round(b.start * 1000) ||
+        ROLE_PRIORITY[b.role] - ROLE_PRIORITY[a.role] ||
+        b.midi - a.midi,
+    );
+
+  // Use exact Arkin-Silverberg min-cost flow solver for mathematically optimal global polyphony selection!
+  const intervals = valid.map((it) => ({
+    start: Math.round(it.start * 1000),
+    end: Math.round(it.end * 1000),
+    weight: ROLE_PRIORITY[it.role] * (0.85 + 0.3 * Math.min(1, (it.end - it.start) / 0.25)),
+  }));
+  const mask = selectBest(intervals, K);
+  const kept: SchedItem[] = [];
+  for (let i = 0; i < valid.length; i++) {
+    if (mask[i]) kept.push(valid[i]);
+    else dropped[valid[i].role]++;
   }
-  for (const v of voices) v.sort((a, b) => a.start - b.start);
+  return { kept, dropped };
+}
+
+export function assignPitchedChannels(
+  items: SchedItem[],
+  K: 3 | 4,
+): { voices: VNote[][]; unplaced: number } {
+  const voices: VNote[][] = [[], [], [], []];
+  const sorted = [...items].sort(
+    (a, b) =>
+      Math.round(a.start * 1000) - Math.round(b.start * 1000) ||
+      ROLE_PRIORITY[b.role] - ROLE_PRIORITY[a.role] ||
+      b.midi - a.midi,
+  );
+
+  const freeMs = [0, 0, 0, 0];
+  const lastPitch = [72, 48, 64, 57];
+  let unplaced = 0;
+
+  const pushNote = (ch: number, sMs: number, eMs: number, it: SchedItem) => {
+    if (eMs <= sMs) return;
+    voices[ch].push({
+      start: sMs / 1000,
+      end: eMs / 1000,
+      midi: it.midi,
+      vel: it.vel,
+      role: it.role,
+    });
+    freeMs[ch] = eMs;
+    lastPitch[ch] = it.midi;
+  };
+
+  const reclaimDedicatedChannel = (ch: number, sMs: number, minPriorityToProtect: number): boolean => {
+    if (freeMs[ch] <= sMs) return true;
+    const chNotes = voices[ch];
+    if (chNotes.length === 0) return true;
+    const prev = chNotes[chNotes.length - 1];
+    const prevPrio = ROLE_PRIORITY[prev.role || 'inner'];
+    if (prevPrio >= minPriorityToProtect) return false;
+
+    const prevStartMs = Math.round(prev.start * 1000);
+    const prevEndMs = Math.round(prev.end * 1000);
+    if (sMs - prevStartMs >= 20) {
+      prev.end = sMs / 1000;
+    } else {
+      chNotes.pop();
+    }
+    freeMs[ch] = chNotes.length > 0 ? Math.round(chNotes[chNotes.length - 1].end * 1000) : 0;
+
+    if (prevEndMs - sMs >= 40) {
+      const altOrder = K === 4 ? [3, 2, 1, 0] : [2, 1, 0];
+      for (const alt of altOrder) {
+        if (alt !== ch && freeMs[alt] <= sMs) {
+          voices[alt].push({
+            start: sMs / 1000,
+            end: prevEndMs / 1000,
+            midi: prev.midi,
+            vel: prev.vel,
+            role: prev.role,
+          });
+          freeMs[alt] = prevEndMs;
+          lastPitch[alt] = prev.midi;
+          break;
+        }
+      }
+    }
+    return true;
+  };
+
+  for (const it of sorted) {
+    const sMs = Math.round(it.start * 1000);
+    const eMs = Math.max(sMs + 1, Math.round(it.end * 1000));
+
+    if (it.role === 'melody') {
+      if (reclaimDedicatedChannel(0, sMs, ROLE_PRIORITY.melody)) {
+        pushNote(0, sMs, eMs, it);
+        continue;
+      }
+    }
+
+    if (it.role === 'bass' && K >= 3) {
+      if (reclaimDedicatedChannel(1, sMs, ROLE_PRIORITY.bass)) {
+        pushNote(1, sMs, eMs, it);
+        continue;
+      }
+    }
+
+    let prefOrder: number[];
+    if (K === 3) {
+      prefOrder = it.role === 'melody' ? [0, 2, 1] : it.role === 'bass' ? [1, 2, 0] : [2, 1, 0];
+    } else {
+      if (it.role === 'counter') {
+        prefOrder = [2, 3, 1, 0];
+      } else if (it.role === 'arp') {
+        prefOrder = [3, 2, 1, 0];
+      } else {
+        prefOrder = Math.abs(it.midi - lastPitch[2]) <= Math.abs(it.midi - lastPitch[3]) ? [2, 3, 1, 0] : [3, 2, 1, 0];
+      }
+    }
+
+    let chosen = -1;
+    for (const ch of prefOrder) {
+      if (freeMs[ch] <= sMs) {
+        chosen = ch;
+        break;
+      }
+    }
+
+    if (chosen >= 0) {
+      pushNote(chosen, sMs, eMs, it);
+    } else {
+      unplaced++;
+    }
+  }
+
   return { voices, unplaced };
+}
+
+export function scheduleDrumsWithDucking(
+  voices: VNote[][],
+  drums: DrumHit[],
+  K: 3 | 4,
+): { keptDrums: number; duckedNotes: number } {
+  if (drums.length === 0) return { keptDrums: 0, duckedNotes: 0 };
+
+  if (K === 3) {
+    let lastEnd = 0;
+    let kept = 0;
+    for (const d of drums) {
+      const sMs = Math.round(d.time * 1000);
+      if (sMs < lastEnd) continue;
+      const dur = DRUM_MS[d.drum] ?? 40;
+      voices[3].push({
+        start: sMs / 1000,
+        end: (sMs + dur) / 1000,
+        midi: 0,
+        vel: drumMidiVel(d.drum, d.vel),
+        drum: d.drum,
+        role: 'drum',
+      });
+      lastEnd = sMs + dur;
+      kept++;
+    }
+    return { keptDrums: kept, duckedNotes: 0 };
+  }
+
+  // K === 4: Route drums onto Buzzer 4 (voices[3]) with Transient Harmony Ducking!
+  const drumEvents: Array<{ sMs: number; eMs: number; drum: number; vel: number }> = [];
+  for (const d of drums) {
+    const sMs = Math.round(d.time * 1000);
+    const dur = DRUM_MS[d.drum] ?? 40;
+    if (drumEvents.length > 0) {
+      const prev = drumEvents[drumEvents.length - 1];
+      if (sMs < prev.eMs) {
+        if (prev.drum === 4 && (d.drum === 0 || d.drum === 1) && sMs - prev.sMs >= 90) {
+          prev.eMs = sMs;
+        } else {
+          continue;
+        }
+      }
+    }
+    drumEvents.push({
+      sMs,
+      eMs: sMs + dur,
+      drum: d.drum,
+      vel: drumMidiVel(d.drum, d.vel),
+    });
+  }
+
+  if (drumEvents.length === 0) return { keptDrums: 0, duckedNotes: 0 };
+
+  let currentNotes = [...voices[3]];
+  const acceptedDrums: VNote[] = [];
+  let duckedCount = 0;
+
+  for (const dr of drumEvents) {
+    const cutStart = dr.sMs;
+    const cutEnd = dr.eMs + 2; // +2ms guard after drum completion silence
+
+    const hitsProtected = currentNotes.some((n) => {
+      if (n.drum !== undefined) return false;
+      if (n.role !== 'melody' && n.role !== 'bass') return false;
+      return Math.round(n.end * 1000) > cutStart && Math.round(n.start * 1000) < cutEnd;
+    });
+    if (hitsProtected) continue;
+
+    const nextNotes: VNote[] = [];
+    let touched = false;
+    for (const n of currentNotes) {
+      const nStart = Math.round(n.start * 1000);
+      const nEnd = Math.round(n.end * 1000);
+      if (nEnd <= cutStart || nStart >= cutEnd) {
+        nextNotes.push(n);
+        continue;
+      }
+      touched = true;
+      if (cutStart - nStart >= 28) {
+        nextNotes.push({ ...n, end: cutStart / 1000 });
+      }
+      if (nEnd - cutEnd >= 45) {
+        nextNotes.push({ ...n, start: cutEnd / 1000 });
+      }
+    }
+    if (touched) duckedCount++;
+    currentNotes = nextNotes;
+    acceptedDrums.push({
+      start: dr.sMs / 1000,
+      end: dr.eMs / 1000,
+      midi: 0,
+      vel: dr.vel,
+      drum: dr.drum,
+      role: 'drum',
+    });
+  }
+
+  voices[3] = [...currentNotes, ...acceptedDrums].sort(
+    (a, b) => Math.round(a.start * 1000) - Math.round(b.start * 1000) || Math.round(a.end * 1000) - Math.round(b.end * 1000),
+  );
+  return { keptDrums: acceptedDrums.length, duckedNotes: duckedCount };
 }

@@ -1,13 +1,9 @@
-// Choosing the notes: the best set of notes with at most K sounding at any moment.
-//
-// This is the "maximum-weight K-colourable subgraph of an interval graph" problem. A set of time intervals can be played
-// on K buzzers exactly when no moment has more than K of them overlapping, and the best such set can be found exactly
-// with a minimum-cost flow (Arkin and Silverberg, 1987): send K units of flow along the timeline; each note is a shortcut
-// edge that earns its weight; the notes whose edges carry flow are the chosen ones.
+// Exact Maximum-Weight K-Colorable Subgraph of an Interval Graph (Arkin & Silverberg, 1987).
+// Solves global polyphony selection optimally via successive shortest paths with Johnson potentials.
 
 export interface Interval {
   start: number; // ms
-  end: number; // ms, > start
+  end: number;   // ms, > start
   weight: number;
 }
 
@@ -41,15 +37,15 @@ export function selectBest(items: Interval[], k: number): boolean[] {
 
   const S = 0;
   const T = V - 1;
-  // Potentials (Johnson): every edge points forward in time, so shortest paths from the start come from one pass in time order.
   const h = new Float64Array(V).fill(Infinity);
   h[S] = 0;
   for (let u = 0; u < V; u++) {
     if (h[u] === Infinity) continue;
-    for (let e = head[u]; e !== -1; e = nxt[e]) if (cap[e] > 0 && h[u] + cost[e] < h[to[e]]) h[to[e]] = h[u] + cost[e];
+    for (let e = head[u]; e !== -1; e = nxt[e]) {
+      if (cap[e] > 0 && h[u] + cost[e] < h[to[e]]) h[to[e]] = h[u] + cost[e];
+    }
   }
 
-  // small binary heap of (distance, node)
   let hd: number[] = [];
   let hn: number[] = [];
   const push = (d: number, v: number) => {

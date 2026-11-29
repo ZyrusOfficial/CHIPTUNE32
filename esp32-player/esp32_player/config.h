@@ -1,7 +1,11 @@
 // Settings for the chiptune player. Pins are for a classic ESP32 dev board (GPIO numbers).
 #pragma once
 #include <stdint.h>
+#if defined(__has_include) && __has_include("secrets.h")
 #include "secrets.h"
+#else
+#include "secrets.example.h"
+#endif
 
 // ---- buzzers: GPIO -> 1k resistor -> 2N3904 base; buzzer between supply and collector ----
 static const uint8_t BUZZER_PINS[4] = {25, 26, 27, 32};  // four buzzers; the converter decides what each one plays

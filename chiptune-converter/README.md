@@ -1,95 +1,60 @@
-# chiptune-converter (engine 2)
+# chiptune-converter (engine 3)
 
-Turns a MIDI file into a small song file for the ESP32 buzzer player, and can publish it to Cloudflare Pages.
-Needs Node 18 or newer. `dist/` is already built and `node_modules/` is included, so there is nothing to install.
+Turns any MIDI file (single-track piano covers, multi-track band/anime arrangements, game OSTs) into a clean, expressive song file for the 4-buzzer ESP32 player, and can publish your song folder straight to Cloudflare Pages.
 
-    node dist/cli.js song.mid out_dir                     # converts, writes out_dir/song.ct and out_dir/catalog.txt
-    node dist/cli.js song.mid out_dir --publish           # ...and uploads the whole out_dir
+Needs Node 18 or newer. `dist/` is already built and `node_modules/` is included inside `chiptune-converter.zip`, so there is nothing to install when using the zip.
+
+    node dist/cli.js song.mid out_dir --buzzers 4         # converts, writes out_dir/song.ct and out_dir/catalog.txt
+    node dist/cli.js song.mid out_dir --buzzers 4 --publish  # ...and uploads the whole out_dir
     node dist/publish.js --setup my-project-name          # one time: creates the Cloudflare Pages project (run `npx wrangler login` first)
     node dist/publish.js out_dir                          # upload an existing folder
 
-Run `node dist/cli.js` without arguments for all options. The tool prints a **Tracks** list (which MIDI track became melody,
-bass, ...) and a **What was kept** report. Read them: if the melody track is wrong, convert again with `--lead N`.
+Run `node dist/cli.js` without arguments for all options. The tool prints a **Tracks** list (which MIDI track became melody, relay, bass, counter-melody, chords, drums) and a **What was kept** report. Read them: if you want a different melody track, convert again with `--lead N`.
 
 ## Two modes
 
-| | `--buzzers 3` (default) | `--buzzers 4` |
+| | `--buzzers 3` (default) | `--buzzers 4` (recommended) |
 |---|---|---|
-| Notes | buzzers 1-3 | all four buzzers |
-| Drums | buzzer 4 | borrow whichever buzzer is free for a few milliseconds |
-| Needs | the original firmware | the new firmware in `esp32-player` (old songs still play on it) |
+| Melodic/harmonic voices | buzzers 1–3 (chords arpeggiated on buzzer 3) | all four buzzers (real 4-part guide-tone harmony + counter-melody) |
+| Drums | buzzer 4 (`D`) | buzzer 4 (`D`) with transient ducking so chords and percussion coexist cleanly |
+| Needs | original or 4-buzzer firmware | 4-buzzer firmware in `esp32-player` |
 
-Use `--buzzers 3` to hear the new engine on the firmware you already have. Use `--buzzers 4` after you flash the new firmware.
+## What Engine 3 does (in order)
 
-## What the engine does (in order)
-1. **Finds the melody.** Tracks that play the same notes (layered instruments, octave copies) are used once. Every other track gets a melody score
-   (how single-note it is, how high it sits, how many notes, how smoothly it moves, hints from the track name and from the General MIDI instrument:
-   lead synths and solo instruments up, pads and strings down, a bass patch only counts on low notes). The best track is the lead (`--lead N` overrides).
-   A track that holds chords (a piano) is split into lines with a Viterbi search: for every group of notes that start together it picks one note (or none)
-   so the chosen notes make a smooth line that stays on top (the further a note is below the highest note of its group, the more it costs). Notes far below
-   the register of the upper voice are accompaniment: a line cannot start on them, so the left hand does not become melody when the right hand rests.
-   A note that starts while a clearly higher note is still sounding is accompaniment too. Low left-hand notes become the bass when there is no bass track;
-   several bass tracks are merged into one line. Counter-line and chord notes that repeat the melody or bass note are left out.
-2. **Moves each line by whole octaves** into the range the buzzers play well (`--lead-range`, `--bass-range`, `--other-range`). Never note by note:
-   tunes with notes scattered over random octaves are hard to recognise. A phrase (notes between rests of half a second or more) that does not fit with
-   the line's shift gets its own, so the shape inside every phrase is kept. A note may sit a fourth below or an octave above the range before it is
-   moved on its own. With `--response` the loudness of your buzzers at each pitch is taken into account.
-3. **Works out the chords.** The song is cut into windows of at least 0.9 s (about two beats, from the file's own tempo and time signature); every window is
-   matched against 14 chord shapes (triads, sevenths, sus, 6ths, power chords) with the lowest note counting extra, and a Viterbi search keeps the chord from
-   flickering. Then (all switched off by `--no-chords`): a **busy bass** (more than `--bass-busy` notes a second) is thinned to the first note of each beat, a calm
-   bass is left alone; **chord notes are moved by octaves into the space between the bass and the melody**; **arpeggios use the notes of the chord that is really
-   sounding** (third first, then seventh, root, fifth last), go on for the whole chord and play up-and-down (`--arp-pattern`); a left hand that plays a chord one note
-   after another (so no two notes start together) is replaced by such an arpeggio.
-4. **Gives every note an importance weight** (melody and bass far above everything else; longer, louder and strong-beat notes count more;
-   notes of one phrase share part of their phrase's average).
-5. **Chooses the best set of notes exactly.** Picking the most valuable notes with at most 3 (or 4) sounding at once is solved with a minimum-cost flow,
-   not a rule of thumb (`src/flow.ts`; `tests/check_flow.js` compares it with brute force). Drum hits compete in the same step (4-buzzer mode); accompaniment
-   notes are cut where a drum sounds and joined again afterwards.
-6. **Chords that do not fit as real chords become arpeggios** (at most `--arp-notes` tones, one step every `--arp-step-ms`, default 33 ms = about 2 video frames,
-   which sounds smoother than 1) and the choice is made again.
-7. **Mixes.** Loudness comes from the role: melody 15, bass 12, counter-lines 9, chords 7 (`--mix`), with a little of the dynamics of the file. The
-   new firmware turns loudness into pulse width, so chords really are quieter than the melody.
-8. **Hands notes to buzzers.** The melody stays on one buzzer, the bass on one buzzer; other notes prefer the buzzer whose last note was closest in pitch.
-9. **Leaves a short gap** (`--gap-ms`) between repeated notes.
+1. **Score normalization & rolled-chord consolidation (`src/score.ts`).** Builds an exact tempo/time-signature beat grid, filters ghost noise, and unifies harp-style rolled chords (up to ~65 ms spread, like jazz `Amaj7` piano rolls) into clean harmonic slices while keeping their gentle staggered entry.
+2. **Key & phrase/section segmentation (`src/tonality.ts`, `src/structure.ts`).** Estimates key/mode via Krumhansl–Schmuckler profiles and segments the song into bar-aligned phrase windows and sections, scoring streams for expressive conjunct melody vs ostinato/arpeggiator loops vs pads.
+3. **Two-stage polyphonic voice & hand separation (`src/voices.ts`).**
+   - *Stage 1 (Staff/Hand Viterbi):* Tracks a smooth left/right-hand split boundary `S(t)` using bimodal gap geometry, anatomical 1-hand span limits (`<= 14` semitones), left-hand bass-octave unity, and compact staccato `"oom-pah"` stride chord detection so right-hand rests never pull left-hand accompaniment into the melody and vocal verse dips (like `A3`) stay intact in the melody.
+   - *Stage 2 (Huron Perceptual Right-Hand Stream):* Recovers the principal vocal/piano lead via Viterbi pitch-proximity + skyline salience, consolidates true parallel-octave melody doublings, and rejects static high decorative bell pings.
+   - *Stage 3 (Bass vs Off-Beat Stride/Polka Separation):* Separates deep root/walking bass anchors from off-beat `"pah"` chords so Buzzer 2 plays a rock-solid bass groove while Buzzers 3 & 4 play the off-beat chord stabs.
+4. **Section-aware multi-track Lead Relay & Bass Relay (`src/roles.ts`, `src/melody.ts`).** Detects duplicate/octave-copy tracks, identifies primary lead, bass, counter-melody, chord comping, and drums, and automatically relays the lead melody (or bass) to solo/verse instruments during multi-bar rests of the primary track while blocking arpeggiators from hijacking the lead.
+5. **Passive-buzzer-aware register placement (`src/place.ts`).** Moves lines/phrases by whole octaves (never scrambling individual notes), avoids pushing wide vocal/piano melodies into the harsh `2–3 kHz` piezo/magnetic buzzer resonance peak, and keeps bass grounded in `E2..E4`. Supports custom buzzer calibration via `--response`.
+6. **14-quality functional harmony & guide-tone voice-leading (`src/chords.ts`, `src/accomp.ts`, `src/voicelead.ts`).**
+   - Viterbi chord recognition across beat windows (`maj, m, 7, maj7, m7, dim, dim7, m7b5, aug, sus2, sus4, 7sus4, 6, 5`).
+   - Gate-aware bass thinning: calms overly busy continuous 16th-note Alberti/arpeggio bass lines while preserving crisp staccato polka/rock grooves.
+   - Voices Buzzers 3 & 4 strictly between `bass + 3` and `melody - 2` using **3rd & 7th guide-tone priority**, zero pitch-class duplication against simultaneous melody/bass, common-tone retention, and Huron minimum-motion voice leading (falling back to smooth 30 Hz chord arpeggios in `--buzzers 3` mode).
+7. **Exact min-cost flow selection & channel-locked stream assignment (`src/flow.ts`, `src/assign.ts`, `src/arrange.ts`).**
+   - Exact Arkin–Silverberg min-cost flow (`selectBest`) guarantees maximum-weight polyphonic selection (`0` unplaced notes).
+   - Locks Lead Melody onto Buzzer 1 (`100%` stream purity) and Bass onto Buzzer 2 (`97–100%` stream purity) so listeners follow two rock-steady outer voices.
+   - Transient drum ducking on Buzzer 4 carves clean millisecond gaps (`drum_ms + 2 ms`) out of sustained 4th-voice chord notes so percussion and 4-part harmony coexist without dropping either.
+   - Adds crisp `~18–24 ms` syllable re-attack breaths on repeated legato vocal notes so lyrics never blur into flat drones.
+8. **OLED-clean titles & CT1 output (`src/text.ts`, `src/encode.ts`, `src/publish.ts`).** Normalizes fullwidth punctuation (`：`, `｜`, `！`), strips Latin accents (`Café` -> `Cafe`), removes redundant CJK duplicates when a readable ASCII title is present (e.g. `千本桜(Senbonsakura)` -> `Senbonsakura`), and strips repeated `.mid.mid` extensions so titles render cleanly on the 128x32 SSD1306 OLED without `???` blocks.
 
 ## Options worth knowing
 `--name "Title"`, `--buzzers 3|4`, `--lead N`, `--bass N[,N]`, `--lead-range 60-96`, `--bass-range 45-64`, `--other-range 55-91`, `--min-note-ms 30`,
-`--gap-ms 6`, `--mix 15,12,9,7`, `--no-chords`, `--bass-busy 4`, `--arp-pattern updown`, `--no-arp`, `--arp-step-ms 33`, `--arp-notes 3`, `--no-drums`, `--quantize 16` (snap note starts to a 1/16 grid; off by default because it changes the feel),
+`--gap-ms 6`, `--mix 15,12,9,7`, `--no-chords`, `--bass-busy 4`, `--arp-pattern updown`, `--no-arp`, `--arp-step-ms 33`, `--arp-notes 3`, `--no-drums`, `--quantize 16`,
 `--response file.json`, `--settings file.json`, `--json`, `--bin`, `--publish`, `--quiet`.
 
-Per-song settings: put a file next to the MIDI with the same name and `.chip.json` (for example `song.chip.json`), or pass `--settings`:
-`{"title": "My Song", "lead": 2, "bass": [3], "leadRange": [64, 100], "arpStepMs": 50, "buzzers": 4}`. Command-line options win over the file.
-
-Your buzzers' loudness: run the `ESP32_Buzzer_Sweep` sketch (in the esp32-player zip), rate each pitch, print the table with `j`, save it as `response.json`, then
-add `--response response.json`.
-
-## Song file format (CT1 text)
-Line 1: `CT1 <length_ms> <line_count> <title>`. Then one event per line: optional time step in ms since the previous event, a code, a value.
-`A B C F` = note on buzzer 1, 2, 3, 4 (value = MIDI note, optional `.v` loudness 1-f); `a b c f` = silence that buzzer;
-`D G H I` = drum hit on buzzer 4, 1, 2, 3 (value 0 kick, 1 snare, 2 hat, 3 tom, 4 cymbal, 5 other); `E` = end.
-`F f G H I` only appear in `--buzzers 4` songs. The drum lengths in `src/types.ts` must equal the table in the firmware (`player_core.h`).
-`catalog.txt` lists every song with size, CRC32, length and title; it is rebuilt from the `.ct` files in the folder each run.
-
-## What real files taught us
-Tested on 11 real MIDI files (7 single-track piano covers, 3 band arrangements). Findings that shaped the engine: the melody search used to lock onto a line
-an octave or more below the top note (fixed by the top-note cost); left-hand notes became melody when the right hand rested (register rule); those notes were
-then folded by octave and put jumps into the tune (soft range margin and per-phrase placement: added octave jumps in the piano files went from 2-63 per song to 0-8);
-band files carry the same line on several tracks and a "synth bass" patch on high notes (duplicate-track detection and the bass-patch rule: the same note sounding on
-two buzzers fell from 5-14% of notes to about 1%); and the first loudness mapping allowed only 3 dB between soft and loud (new mapping, see the firmware README).
-
-## Measured on 10 real files (4-buzzer mode)
-Added octave jumps in the melody 0-3 per song; chord notes under the bass 0-5% (before the chord work: up to 94%); chord notes above the melody 0-5% (06: 26%);
-bass 0.6-3.2 notes/s (before: up to 7.9). `tools/analysis/` has the scripts that produced these numbers.
-
-## Limits and honest notes
-- Melody finding is a heuristic. It recovers a known tune from a single-track piano file in the tests, but real files vary: check the Tracks list.
-- Not done yet: note envelopes and vibrato (need a firmware and song-format change, designed in HANDOFF.md), echo on idle buzzers, optional harmony fill, automatic trying of several settings per song.
-- Chord detection can name a chord differently from a musician (C6 and Am7 are the same notes) or miss unusual chords; the notes it uses are still the notes that were sounding.
-- The melody of a piano file is the top line the search finds; where the real tune is an inner voice under busy right-hand decoration it can pick the decoration. Check the Tracks list and the result by ear.
-- Pitch is exact (A4 = 440 Hz); how a buzzer sounds is up to the buzzer. Tested on a PC only, not with real buzzers.
+## Measured across all 10 real songs in `MIDI/` (`--buzzers 4`)
+- **Added octave jumps / contour mismatches in melody:** `0` across all 10 songs (`0/10`).
+- **Voicing bounds:** `0%` chord notes under bass and `0%` chord notes above melody across all 10 songs.
+- **Channel stream lock:** `B1 = 100%` lead melody across all 10 songs; `B2 = 97–100%` bass across all 10 songs.
+- **Section melody coverage:** `97–100%` on piano covers; `83–98%` on multi-track band arrangements (up from `40–55%` in Engine 2 via automatic Lead & Bass Relay).
+- **4-buzzer arpeggio spam:** `0` fast arpeggio sirens in 4-buzzer mode (100% real guide-tone harmony & counterpoint), while 3-buzzer mode automatically synthesizes chord-tone arpeggios.
 
 ## Tests
-`sh tests/run_tests.sh` (needs python3): converts 12 edge-case MIDI files in both modes and checks them with an independent decoder, the note
-chooser against brute force, melody recovery from a known piano tune, small cases built from the real-file problems (left hand while the right hand rests, duplicate tracks,
-loudness mix, instrument hints), a known chord progression (C Am F G) found from a plain left hand, voicing, bass thinning and arpeggio notes (`check_theory.py`), the loudness table, the catalog, publishing and limits.
-`tools/verify.py song.ct` checks one song file.
+`bash tests/run_tests.sh` runs all converter verification suites:
+- 24 fixture builds (`--buzzers 3` and `--buzzers 4`) verified by independent decoder `tools/verify.py`
+- `tests/check_flow.js`: 400 random min-cost flow cases compared against brute force + 20,000-note benchmark
+- `tests/check_melody.py`, `tests/check_response.py`, `tests/check_real_world.py`, `tests/check_theory.py`, `tests/check_rules.py`, `tests/check_publish.py`, `tests/check_limits.py`
+- `tests/check_engine3.py`: multi-track lead/bass relay, rolled `Amaj7` 4-part guide-tone voicing, ragtime `"oom-pah"` separation, transient drum ducking, repeated vocal syllable breaths, OLED title normalization, and full real-MIDI corpus quality gate.

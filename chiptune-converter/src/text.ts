@@ -76,8 +76,38 @@ export function crc32(buf: Uint8Array): number {
 }
 
 // Titles go into a header line and the catalog: no control characters, at most 47 bytes of UTF-8.
+// Normalizes fullwidth punctuation (e.g. ： ｜ ！), strips Latin diacritics (Café -> Cafe),
+// and removes redundant non-ASCII CJK text when a readable ASCII title is already present so the
+// 5x7 ASCII OLED font never renders "???" blocks!
 export function cleanTitle(raw: string): string {
-  let t = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // 1. Fold fullwidth forms (NFKC), then decompose Latin accents (NFD) and drop combining marks
+  let t = raw
+    .normalize('NFKC')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]+/g, '')
+    .normalize('NFC')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[\u2018\u2019`]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // 2. If non-ASCII characters exist alongside a readable ASCII title (>= 3 ASCII letters),
+  //    strip the non-ASCII runs and tidy leftover empty brackets / duplicate punctuation.
+  if (/[^\x20-\x7e]/.test(t) && /[A-Za-z].*[A-Za-z].*[A-Za-z]/.test(t)) {
+    t = t
+      .replace(/[^\x20-\x7e]+/g, ' ')
+      .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')')
+      .replace(/([!?:;|,-])\s+\1+/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const unwrapped = /^\(([^()]+)\)$/.exec(t);
+    if (unwrapped) t = unwrapped[1].trim();
+  }
+
   let out = '';
   for (const ch of Array.from(t)) {
     if (Buffer.byteLength(out + ch, 'utf8') > 47) break;

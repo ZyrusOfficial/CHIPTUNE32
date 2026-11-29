@@ -1,151 +1,98 @@
-// Accompaniment built from the chords: a calmer bass, chord tones placed between the bass and the melody, and arpeggios made of the notes
-// that say most about the chord.
+// Groove-Preserving Bass Arrangement:
+//   - Distinguishes deliberate staccato 8th-note rock/polka grooves (e.g. 170 BPM 88ms polka bounce,
+//     <= 2 pitch classes, gate <= 0.68) from busy legato 16th-note / Alberti figurations.
+//   - Preserves original articulation gate ratio when thinning busy figurations to the beat grid.
 
-import type { ChordSpan } from './chords';
-import { newId } from './melody';
-import type { Item, Options } from './types';
+import { ChordSpan, chordAt } from './chords';
+import { BeatGrid } from './score';
+import { Note, Options } from './types';
 
-// ---- helpers ---------------------------------------------------------------------------------------------
+export function arrangeBass(
+  notes: Note[],
+  chords: ChordSpan[],
+  grid: BeatGrid,
+  opts: Options,
+): { notes: Note[]; thinned: number } {
+  if (!opts.chords || notes.length <= 2) return { notes, thinned: 0 };
+  const s = [...notes].sort((a, b) => a.start - b.start);
 
-// the note of a single-note line (sorted by start) that sounds at time t, if any
-export function soundingAt(sorted: Item[], t: number): Item | null {
-  let lo = 0;
-  let hi = sorted.length - 1;
-  let found = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (sorted[mid].start <= t) {
-      found = mid;
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  // lines may have been trimmed, so look back a couple of notes in case of overlaps
-  for (let i = found; i >= 0 && i >= found - 3; i--) if (sorted[i].end > t && sorted[i].start <= t) return sorted[i];
-  return null;
-}
-
-// the line's note sounding at t, or the last one that ended within maxAgeMs
-export function nearestBefore(sorted: Item[], t: number, maxAgeMs: number): Item | null {
-  const s = soundingAt(sorted, t);
-  if (s) return s;
-  let lo = 0;
-  let hi = sorted.length - 1;
-  let found = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (sorted[mid].start <= t) {
-      found = mid;
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  if (found >= 0 && t - sorted[found].end <= maxAgeMs) return sorted[found];
-  return null;
-}
-
-// ---- bass --------------------------------------------------------------------------------------------------
-
-// A very busy bass (a left hand running in sixteenths) fights the melody. Where the bass plays more than busyRate notes a second, only the
-// first note of every beat is kept and it is held until the next one: the bass keeps the real notes and the beat, and loses the figuration.
-// A calm bass is left exactly as it is.
-export function thinBass(bass: Item[], beatsMs: number[], busyRate: number): { bass: Item[]; thinned: number } {
-  const s = [...bass].sort((a, b) => a.start - b.start);
-  if (s.length < 8) return { bass: s, thinned: 0 };
-  const rate = new Array<number>(s.length).fill(0);
-  let a = 0;
-  let b = 0;
-  for (let i = 0; i < s.length; i++) {
-    while (s[a].start < s[i].start - 1000) a++;
-    while (b < s.length && s[b].start <= s[i].start + 1000) b++;
-    rate[i] = (b - a) / 2;
-  }
-  const beats = beatsMs.length > 1 ? beatsMs : [];
-  const beatIndex = (t: number): number => {
-    if (!beats.length) return Math.floor(t / 500);
-    let lo = 0;
-    let hi = beats.length - 1;
-    let f = 0;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (beats[mid] <= t + 40) {
-        f = mid;
-        lo = mid + 1;
-      } else hi = mid - 1;
-    }
-    return f;
-  };
-  const out: Item[] = [];
+  const out: Note[] = [];
   let thinned = 0;
-  let lastKeptBeat = -1;
-  let lastKept: Item | null = null;
-  for (let i = 0; i < s.length; i++) {
-    if (rate[i] <= busyRate) {
-      out.push(s[i]);
-      lastKept = null;
-      lastKeptBeat = -1;
+  let wStart = 0;
+
+  while (wStart < s.length) {
+    const tWin0 = s[wStart].start;
+    let wEnd = wStart;
+    while (wEnd < s.length && s[wEnd].start < tWin0 + 2.0) wEnd++;
+    const slice = s.slice(wStart, wEnd);
+    const span = Math.max(0.4, (wEnd < s.length ? s[wEnd].start : slice[slice.length - 1].end) - tWin0);
+    const rate = slice.length / span;
+    const uniqPcs = new Set(slice.map((n) => ((n.midi % 12) + 12) % 12)).size;
+
+    let ioiSum = 0;
+    let durSum = 0;
+    for (let k = 0; k + 1 < slice.length; k++) {
+      ioiSum += Math.max(0.04, slice[k + 1].start - slice[k].start);
+      durSum += slice[k].end - slice[k].start;
+    }
+    const avgGate = ioiSum > 0 ? Math.min(0.95, Math.max(0.32, durSum / ioiSum)) : 0.85;
+
+    // Thin when truly 16th-note busy (> max(bassBusy + 1.9, 5.9)) OR when > bassBusy AND legato/multi-chord-tone sweep!
+    // Protects crisp staccato 2-note 8th-note polka/rock bounces (gate <= 0.68, uniqPcs <= 2, rate <= 5.9)!
+    const busyThresh = opts.bassBusy;
+    const isBusyFiguration =
+      slice.length >= 6 &&
+      (rate > Math.max(busyThresh + 1.9, 5.9) ||
+        (rate > busyThresh && (uniqPcs >= 3 || avgGate > 0.72)));
+
+    if (!isBusyFiguration) {
+      for (const n of slice) out.push({ ...n });
+      wStart = wEnd;
       continue;
     }
-    const bi = beatIndex(s[i].start);
-    if (lastKept && bi === lastKeptBeat) {
-      thinned++;
-      continue;
-    }
-    // a new beat: the previous kept busy note is held until here
-    if (lastKept) lastKept.end = Math.min(Math.max(lastKept.end, s[i].start), lastKept.start + 2000);
-    lastKept = s[i];
-    lastKeptBeat = bi;
-    out.push(s[i]);
-  }
-  // the last kept note of a run keeps at least its own length; give every kept busy note a sensible length
-  return { bass: out, thinned };
-}
 
-// ---- voicing -----------------------------------------------------------------------------------------------
-
-// Window a chord tone may sit in at time t: above the bass (at least a minor third) and below the melody (at least a minor third).
-export function voiceWindow(t: number, bass: Item[], melody: Item[], opt: Options): [number, number] {
-  const b = soundingAt(bass, t) ?? nearestBefore(bass, t, 400);
-  const m = nearestBefore(melody, t, 250);
-  const lo = Math.max(b ? b.midi + 3 : opt.otherRange[0], opt.otherRange[0] - 4);
-  let hi = m ? m.midi - 3 : lo + 19;
-  if (hi - lo < 5) hi = lo + 5; // hardly any room under the melody: stay just above the bass, never far above the melody
-  return [lo, Math.min(hi, opt.playable[1])];
-}
-
-// Move chord notes (already placed by track) by whole octaves into the window between bass and melody.
-export function voiceInner(inner: Item[], bass: Item[], melody: Item[], opt: Options): void {
-  for (const n of inner) {
-    const [lo, hi] = voiceWindow(n.start, bass, melody, opt);
-    if (n.midi >= lo && n.midi <= hi) continue;
-    let best = n.midi;
-    let bd = Infinity;
-    for (let k = -8; k <= 8; k++) {
-      const c = n.midi + 12 * k;
-      if (c < opt.playable[0] || c > opt.playable[1]) continue;
-      const d = c < lo ? lo - c : c > hi ? c - hi : 0;
-      const score = d * 100 + Math.abs(c - n.midi);
-      if (score < bd) {
-        bd = score;
-        best = c;
+    const beatSec = grid.beatSecAt(tWin0);
+    let idx = 0;
+    while (idx < slice.length) {
+      const bIdx = Math.floor((slice[idx].start - tWin0 + 0.02) / beatSec);
+      const bStart = tWin0 + bIdx * beatSec;
+      const bEnd = bStart + beatSec;
+      const group: Note[] = [slice[idx]];
+      let j = idx + 1;
+      while (j < slice.length && slice[j].start < bEnd - 0.025) {
+        group.push(slice[j]);
+        j++;
       }
+
+      const ch = chordAt(chords, group[0].start);
+      let pick = group[0];
+      let bestScore = -1e9;
+      for (let gi = 0; gi < group.length; gi++) {
+        const g = group[gi];
+        const pc = ((g.midi % 12) + 12) % 12;
+        const onBeat = gi === 0 ? 1.2 : Math.max(0, 0.5 - (g.start - bStart) * 2);
+        const rootBonus = ch && pc === ch.root ? 1.8 : ch && pc === (ch.root + 7) % 12 ? 0.5 : 0;
+        const lowBonus = (60 - g.midi) * 0.06;
+        const sc = onBeat + rootBonus + lowBonus + g.vel * 0.3;
+        if (sc > bestScore) {
+          bestScore = sc;
+          pick = g;
+        }
+      }
+
+      const nextBeatStart = j < slice.length ? slice[j].start : Math.max(pick.end, bEnd);
+      const targetDur = Math.max(pick.end - pick.start, (nextBeatStart - group[0].start) * avgGate);
+      out.push({
+        ...pick,
+        start: group[0].start,
+        end: Math.min(nextBeatStart - 0.010, group[0].start + targetDur),
+      });
+      thinned += group.length - 1;
+      idx = j;
     }
-    n.midi = best;
-  }
-}
 
-// ---- arpeggio notes from a chord ------------------------------------------------------------------------------
-
-// Chord tones for an arpeggio at time t: the third, then the seventh, then the root, then the fifth (the fifth says least), placed just above
-// the bass and under the melody, in ascending order.
-export function chordMembers(span: ChordSpan, t: number, vel: number, track: number, bass: Item[], melody: Item[], opt: Options): Item[] {
-  const [lo, hi] = voiceWindow(t, bass, melody, opt);
-  const tones = span.tones.slice(0, Math.max(2, opt.arpMaxNotes));
-  const out: Item[] = [];
-  for (const tone of tones) {
-    let p = lo + ((((tone.pc - lo) % 12) + 12) % 12);
-    if (p > hi && p - 12 >= lo) p -= 12;
-    p = Math.max(opt.playable[0], Math.min(opt.playable[1], p));
-    const id = newId();
-    out.push({ id, origId: id, start: t, end: t + 1, midi: p, origMidi: p, vel, role: 'inner', weight: 6, track, line: -1 });
+    wStart = wEnd;
   }
-  return out.sort((x, y) => x.midi - y.midi);
+
+  return { notes: out, thinned };
 }

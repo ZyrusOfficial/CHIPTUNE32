@@ -186,6 +186,7 @@ const grid = opt.quantize ? (ppq * 4) / opt.quantize : 0;
 const tracks: InTrack[] = midi.tracks.map((t) => ({
   channel: t.channel,
   name: t.name,
+  instrument: t.instrument.name,
   percussion: t.instrument.percussion,
   program: t.instrument.number,
   notes: t.notes.map((n) => ({
@@ -201,7 +202,7 @@ for (const w of result.report.warnings) console.error('Warning: ' + w);
 const events = buildEvents(result.voices);
 const load = loadStats(events);
 
-const base = path.basename(input).replace(/\.[^.]+$/, '');
+const base = path.basename(input).replace(/(?:\.midi?)+$/i, '').replace(/\.[^.]+$/, '');
 const songTitle = cleanTitle(opt.title || base);
 const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'song';
 const ctName = `${slug}.ct`;
@@ -239,16 +240,17 @@ for (const w of limitWarnings(catalog.length, Buffer.byteLength(text.text))) con
 
 if (!quiet) {
   const r = result.report;
-  console.log(`\n${input}: ${midi.tracks.length} track(s), ${midi.duration.toFixed(1)} s, ${midi.header.tempos.length} tempo marking(s)`);
+  const relayNote = r.melody.relayTracks.length ? ` + relay #${r.melody.relayTracks.join(',#')}` : '';
+  console.log(`\n${input}: ${midi.tracks.length} track(s), ${midi.duration.toFixed(1)} s, ${midi.header.tempos.length} tempo marking(s), key ${r.key} (${r.sections} section(s))`);
   console.log('\nTracks:');
   for (const t of result.tracks) console.log(`  #${t.index} "${t.name}" ch${t.channel} ${t.notes} notes, melody score ${t.score} -> ${t.target}`);
   console.log('\nWhat was kept:');
-  console.log(`  melody  ${r.melody.kept}/${r.melody.total} notes${r.melody.track !== null ? ` (track #${r.melody.track})` : ''}, moved ${r.melody.octaveShift / 12 >= 0 ? '+' : ''}${r.melody.octaveShift / 12} octave(s), ${r.melody.phrasesShifted} phrases shifted on their own, ${r.melody.outliersMoved} single notes folded`);
+  console.log(`  melody  ${r.melody.kept}/${r.melody.total} notes${r.melody.track !== null ? ` (track #${r.melody.track}${relayNote})` : ''}, ${r.melody.windowCoveragePct}% section coverage, moved ${r.melody.octaveShift / 12 >= 0 ? '+' : ''}${r.melody.octaveShift / 12} octave(s), ${r.melody.phrasesShifted} phrases shifted on their own, ${r.melody.outliersMoved} single notes folded`);
   console.log(`  bass    ${r.bass.kept}/${r.bass.total} notes, moved ${r.bass.octaveShift / 12 >= 0 ? '+' : ''}${r.bass.octaveShift / 12} octave(s)${r.singleTrackSplit ? ' (split from the same track as the melody)' : ''}`);
   console.log(`  other   ${r.counter.kept}/${r.counter.total} counter-line notes, ${r.inner.keptAsNotes}/${r.inner.total} chord notes as notes, ${r.inner.arpGroups} chords as arpeggios (${r.inner.arpSlices} steps), ${r.inner.doublesDropped} doubled notes left out`);
-  console.log(`  drums   ${r.drums.kept}/${r.drums.total} hits${opt.buzzers === 3 ? ' on buzzer 4' : ' (borrowing buzzers)'}`);
+  console.log(`  drums   ${r.drums.kept}/${r.drums.total} hits${opt.buzzers === 3 ? ' on buzzer 4' : ` on buzzer 4 (${r.drums.duckedNotes} harmony notes ducked)`}`);
   console.log(`  chords  ${r.chords.spans} chord spans${r.chords.first.length ? ' (start: ' + r.chords.first.join(' ') + ')' : ''}, ${r.chords.bassThinned} busy bass notes thinned`);
-  console.log(`  voicing ${r.voicing.chordUnderBassPct}% of chord notes under the bass, ${r.voicing.chordAboveMelodyPct}% above the melody (0 is best); bass ${r.voicing.bassPerSec} notes/s`);
+  console.log(`  voicing ${r.voicing.chordUnderBassPct}% under bass, ${r.voicing.chordAboveMelodyPct}% above melody, ${r.voicing.unisonOctavePct}% octave doubling, ${r.voicing.semitoneClashPct}% semitone clash; stream lock B1=${r.voicing.leadBuzzerPct}% lead, B2=${r.voicing.bassBuzzerPct}% bass; bass ${r.voicing.bassPerSec} notes/s`);
   console.log(`  buzzers sounding: ${r.busyPercent.map((p, i) => `#${i + 1} ${p}%`).join('  ')}`);
   console.log(`  melody check: ${r.melody.addedLeaps} added octave jumps, ${r.melody.contourMismatches} direction changes vs the file (0 is best)`);
   console.log(`\nSong file: ${Buffer.byteLength(text.text)} bytes of text, ${text.eventCount} lines, ${(text.lengthMs / 1000).toFixed(1)} s${needsFourBuzzerFirmware(text.text) ? '  -- needs the 4-buzzer firmware' : ''}`);

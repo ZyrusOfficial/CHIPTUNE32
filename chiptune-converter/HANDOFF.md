@@ -1,6 +1,6 @@
-# HANDOFF: ESP32 Chiptune Player (converter engine 2 + 4-buzzer firmware)
+# HANDOFF: ESP32 Chiptune Player (converter engine 3 + 4-buzzer firmware)
 
-Written at the end of conversation 2. Read this first, then `chiptune-converter/README.md` and `esp32-player/README.md`.
+Updated with Engine 3 architecture and real-MIDI corpus verification. Read this first, then `chiptune-converter/README.md` and `esp32-player/README.md`.
 An older hand-off (`ESP32_Chiptune_Player_Full_Hand-off.md`, written by a previous AI) may also be uploaded: it is still right about the hardware, the
 Cloudflare setup, the catalog and the user, but wrong about everything that changed since (see section 5).
 
@@ -54,30 +54,33 @@ Everything is also bundled in one file, `chiptune-project-all.zip` (both folders
 - Converter flags removed: `--low-note --high-note --arp-gap`. New: `--buzzers --lead --bass --lead-range --bass-range --other-range --mix --no-chords --bass-busy --arp-pattern --arp-step-ms(33) --arp-notes --response --settings --quantize` (see its README). Per-song settings: `<song>.chip.json`.
 - The runner `tests/run_all_tests.sh` used to hide failures behind `| tail`; fixed (logs to /tmp, checks exit codes). Never pipe a test into `tail` and trust the exit code.
 
-## 6. Converter pipeline (src/, in order)
-1. `melody.ts` `buildLines`: per-track analysis and melody score (monophony, register, note count, step size, name hint, then General MIDI program hint; a bass program only counts on low notes);
-   duplicate tracks (same note names starting together >=90%) are dropped; lead track = best score or `--lead`; `extractTopLine` = Viterbi over note groups (skyline prior `topW`, register rule `lowReg`, leaps, skip state; parameters in `LINE_PARAMS`);
-   `splitLowOutliers`; bass = lowest note per group (<= G3) from the lead track if it holds chords, or all bass tracks merged; other tracks give counter lines + "inner" (chord) notes; doubled notes (same note name as melody/bass at the same moment) removed.
-2. `chords.ts` `analyzeChords`: windows >= 900 ms from the beat grid (`opt.beatTimes`, built in `cli.ts` from tempo/time signatures); 14 chord templates; bass-weighted; Viterbi (`CHANGE` 0.4) -> `ChordSpan[]` with tones ordered third, seventh, root, fifth.
-3. `accomp.ts`: `thinBass` (only where > `bassBusy` notes/s: first note of each beat, held), `voiceWindow`/`voiceInner` (chord notes between bass+3 and melody-3), `chordMembers` (chord tones placed in that window).
-4. `place.ts`: `placeLine` whole-octave placement per line, per phrase if a phrase does not fit, soft margin (5 below, 12 above) before a single note is folded; `assignWeights` (melody 100, bass 45, counter 14, inner 6, drums 30/30/8/14/12/5 x duration/loudness/beat/phrase factors); optional `--response` loudness table.
-5. `arrange.ts`: drum hits; chord groups -> arpeggio items (chord tones of the real chord, lasting the chord span); arpeggiated left hands -> one chord arpeggio per span; `flow.ts` `selectBest` = exact max-weight selection with K simultaneous notes (min-cost flow, Dijkstra with potentials; tested against brute force; 20,000 notes in ~0.1 s);
-   groups that did not fit become arpeggios and the choice is made again; `splitForDrums` cuts accompaniment where a drum borrows a buzzer; `assign.ts` hands notes to buzzers (melody and bass keep a buzzer); joins pieces; `articulate` gap for repeated notes; loudness mix by role (`levelVel`, default 15/12/9/7).
-6. `encode.ts` (events, optional binary) and `text.ts` (CT1 text, catalog rebuild, limits). `publish.ts` uploads. `cli.ts` ties it together and prints the report (melody kept, octave jumps, chords found, voicing percentages, bass notes/s, buzzers sounding).
+## 6. Converter pipeline (Engine 3 `src/`, in order)
+1. `score.ts` (`normalizeScore`, `buildBeatGrid`): exact variable-tempo / time-signature beat grid, ghost-noise filtering, and rolled-chord consolidation (`rollId` / `harmonicStart` up to ~65 ms spread so rolled piano `Amaj7` chords voice as simultaneous 4-part chords rather than 30 Hz arpeggios).
+2. `tonality.ts` & `structure.ts`: Krumhansl–Schmuckler key/mode estimation, bar-aligned phrase/section segmentation, and `motif`-inspired stream profiling (`ostinatoScore`, `melodicScore`, `wideBeatArpRatio`).
+3. `voices.ts` (`separatePolyphonicTrack`): two-stage polyphonic voice & hand separation:
+   - Stage 1 (`splitHandsViterbi`): smooth left/right-hand split boundary `S(t)` with anatomical `<= 14`-semitone 1-hand span guard, left-hand bass-octave unity, and compact staccato `"oom-pah"` stride chord unity.
+   - Stage 2 (`extractUpperVoices`): Huron pitch-proximity + skyline Viterbi right-hand lead recovery, parallel-octave shadow suppression, and high bell-ping rejection.
+   - Stage 3 (`extractLowerVoices`): separates deep root/walking bass notes from off-beat `"pah"` chords.
+4. `roles.ts` & `melody.ts`: duplicate/octave-copy track removal, ensemble role scoring, section-aware **Lead Relay** (automatically promotes solo/verse instruments like Trombone or Piano during primary lead rests while blocking arpeggiators) and **Bass Relay** (relays secondary/piano bass lines during primary bass rests).
+5. `chords.ts` (`analyzeChords`): 14 chord qualities (`maj, m, 7, maj7, m7, dim, dim7, m7b5, aug, sus2, sus4, 7sus4, 6, 5`) with Viterbi smoothing and tones ordered `3rd -> 7th -> root -> 5th`.
+6. `place.ts`: whole-octave line & phrase placement with passive-buzzer `2–3 kHz` resonance avoidance and optional `--response` calibration.
+7. `accomp.ts` & `voicelead.ts`: gate-aware `thinBass` (calms legato 16th-note Alberti bass while preserving staccato polka bounce), strict `bass + 3 .. melody - 2` guide-tone voicing on Buzzers 3 & 4 with zero simultaneous pitch-class duplication on 4 buzzers, and continuous 30 Hz chord arpeggios on 3 buzzers.
+8. `flow.ts`, `assign.ts`, `arrange.ts`: exact Arkin–Silverberg min-cost flow `selectBest`, channel-locked Buzzer 1 Lead (`100%`) & Buzzer 2 Bass (`97–100%`), transient drum ducking (`+2 ms` guard) on Buzzer 4, and `~18–24 ms` repeated vocal syllable breaths.
+9. `encode.ts`, `text.ts`, `publish.ts`, `cli.ts`: CT1 & binary encoding, automatic `.mid.mid` stripping, fullwidth/diacritic/CJK-to-ASCII `cleanTitle` normalization for the 5x7 OLED font, CRC-32 catalog generation, and Cloudflare Pages publishing.
 
-## 7. Findings from the user's real files (measurements; no listening was possible)
-| file | melody notes | added octave jumps | chord notes under bass | chord notes above melody | bass notes/s | chord spans |
-|---|---|---|---|---|---|---|
-| 01 (piano) | 446 | 3 | 0% | 5% | 0.9 | 72 |
-| 03 (piano) | 765 | 0 | 0% | 0% | 1.3 | 182 |
-| 04 (band) | 187 | 0 | 5% | 4% | 3.1 | 139 |
-| 05 (band) | 570 | 0 | 1% | 0% | 0.6 | 149 |
-| 06 (band) | 133 | 0 | 3% | 26% | 2.2 | 97 |
-| 07 (piano) | 579 | 0 | 0% | 1% | 2.5 | 124 |
-| 08 (piano) | 678 | 0 | 0% | 2% | 2.8 | 69 |
-| 09 (piano) | 801 | 2 | 0% | 0% | 2.3 | 146 |
-| 10 (piano) | 897 | 0 | 0% | 0% | 3.2 | 131 |
-| 11 (piano) | 1129 | 0 | 0% | 2% | 2.7 | 147 |
+## 7. Findings from the user's real files (Engine 3 measurements; 4-buzzer mode)
+| file | key | melody notes (coverage) | added octave jumps | chord under bass | chord above melody | stream lock (B1 / B2) | bass notes/s | chord spans |
+|---|---|---|---|---|---|---|---|---|
+| 01/02 (`in the pool` piano) | E major | 502 (97%) | 0 | 0% | 0% | 100% / 97% | 1.1 | 77 |
+| 03 (`Dawn And Fireflies` piano) | G major | 786 (100%) | 0 | 0% | 0% | 100% / 100% | 2.04 | 308 |
+| 04 (`Makeine LOVE 2000` band) | C# major | 423 (88%, relay #0,#6) | 0 | 0% | 0% | 100% / 100% | 2.98 | 203 |
+| 05 (`Imawanokiwa` band) | A minor | 969 (98%, relay #1) | 0 | 0% | 0% | 100% / 100% | 2.70 | 208 |
+| 06 (`Larping Tombstone` 45-tr) | G# major | 279 (83%, relay #1,#5,#17,#19) | 0 | 0% | 0% | 100% / 99% | 2.59 | 132 |
+| 07 (`Shibetsu` ragtime piano) | G major | 500 (100%) | 0 | 0% | 0% | 100% / 100% | 1.66 | 130 |
+| 08 (`TETORIS` polka piano) | F# minor | 1205 (100%) | 0 | 0% | 0% | 100% / 100% | 3.44 | 130 |
+| 09 (`Matasaburo` piano) | G major | 806 (100%) | 0 | 0% | 0% | 100% / 100% | 2.58 | 195 |
+| 10 (`Hitchcock` piano) | C# major | 904 (100%) | 0 | 0% | 0% | 100% / 99% | 3.08 | 190 |
+| 11 (`Senbonsakura` piano) | D minor | 1172 (100%) | 0 | 0% | 0% | 100% / 100% | 2.57 | 220 |
 Before the work: added octave jumps 2-63 per song; chord notes under the bass up to 94% (07) and 54% (08); chord notes above the melody 62% (11); bass up to 7.9 notes/s (08); same note on two buzzers in 5-14% of band-file notes (now ~1%).
 Files 01 and 02 are byte-identical. None of the files has sustain-pedal data (so no pedal logic). 06 has layered duplicate tracks and a "synth bass" program on high notes (handled).
 Real-file chord output looks musical (07: Gm7 C7 F A7 Dm7 ... a ii-V-I loop). Chord names can differ from a musician's (C6 = Am7); the notes used are still real.

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+out4/
+build/
+__pycache__/
+*.pyc
+legacy_backup/
+esp32-player/esp32_player/secrets.h
+/tmp_*

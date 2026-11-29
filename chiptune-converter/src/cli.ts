@@ -6,7 +6,7 @@ import * as path from 'path';
 import { Midi } from '@tonejs/midi';
 import { arrange, DEFAULTS, type InTrack, type Options } from './arrange';
 import { buildEvents, encodeBin, loadStats } from './encode';
-import { cleanTitle, encodeText, ESP32_MAX_NOTE, ESP32_MIN_NOTE, limitWarnings, needsFourBuzzerFirmware, rebuildCatalog } from './text';
+import { cleanTitle, chooseSongSlug, encodeText, ESP32_MAX_NOTE, ESP32_MIN_NOTE, limitWarnings, needsFourBuzzerFirmware, rebuildCatalog } from './text';
 import { publishFolder } from './publish';
 
 const USAGE = `Usage: node dist/cli.js song.mid out_dir [options]
@@ -251,7 +251,7 @@ const load = loadStats(events);
 
 const base = path.basename(input).replace(/(?:\.midi?)+$/i, '').replace(/\.[^.]+$/, '');
 const songTitle = cleanTitle(opt.title || base);
-const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'song';
+const slug = chooseSongSlug(outDir, base, songTitle);
 const ctName = `${slug}.ct`;
 
 const text = encodeText(events, midi.duration, songTitle);

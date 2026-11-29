@@ -308,6 +308,20 @@ if fw_chk.is_file():
     fwr = subprocess.run([sys.executable, str(fw_chk), str(o11)], capture_output=True, text=True)
     check(fwr.returncode == 0, f"11: C++ firmware trace check failed on shaped .ct: {fwr.stdout}\n{fwr.stderr}")
 
+# ---- 12. Multi-Song Slug Collision Prevention (CJK-only & >24-char Shared Prefixes) ----
+o12 = tmp / "o12"
+cjk1 = tmp / "夜に駆ける.mid"
+cjk2 = tmp / "アイドル.mid"
+lp1 = tmp / "Chainsaw Man Reze Arc OST - Track 1.mid"
+lp2 = tmp / "Chainsaw Man Reze Arc OST - Track 2.mid"
+for p in (cjk1, cjk2, lp1, lp2):
+    write_midi(p, [("Lead", [(0, 480, 72, 100, 0), (480, 480, 76, 100, 0)], 80)], bpm=120)
+    subprocess.run(["node", str(root / "dist" / "cli.js"), str(p), str(o12), "--buzzers", "4", "--quiet"], check=True)
+# Re-converting lp2 must update in place rather than creating a 5th file
+subprocess.run(["node", str(root / "dist" / "cli.js"), str(lp2), str(o12), "--buzzers", "4", "--quiet"], check=True)
+ct_files_12 = sorted(f.name for f in o12.glob("*.ct"))
+check(len(ct_files_12) == 4, f"12: expected 4 distinct .ct songs without collision, got {ct_files_12}")
+
 shutil.rmtree(tmp, ignore_errors=True)
 for f in fails:
     print("  FAIL:", f)

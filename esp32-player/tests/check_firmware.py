@@ -45,14 +45,44 @@ for f in files:
     # a drum ends at its length, or when the next drum hit begins (the player has one drum at a time)
     windows = [(t0, min(t0 + drum_len[value], dr[i + 1][0] if i + 1 < len(dr) else 1 << 60), voice) for i, (t0, voice, value) in enumerate(dr)]
     drum_voices = {voice for _, voice, _ in dr}
-    # expected note commands on all four buzzers, in order
-    exp = []
-    for t, voice, typ, value, vel in ev:
+    # expected note commands on all four buzzers, in order (supports ~s, ~a, ~p, ~v hardware note shapes!)
+    shapes = d.get("shapes", ["s"] * len(ev))
+    vib_permil = [3, 6, 8, 4, -3, -6, -8, -4]
+    raw_exp = []
+    # Find end time of each ON event (next ON/OFF/DRUM on same voice, or END)
+    for idx, (t, voice, typ, value, vel) in enumerate(ev):
         if typ == verify.ON:
+            sh = shapes[idx]
             hz = int(440.0 * 2 ** ((value - 69) / 12) + 0.5)
-            exp.append(("T", t, voice, hz, BASE_DUTY[voice] * PW[vel] // 500))
+            end_t = d["length_ms"]
+            for t2, v2, typ2, _, _ in ev[idx + 1:]:
+                if v2 == voice and typ2 in (verify.ON, verify.OFF, verify.DRUM):
+                    end_t = t2
+                    break
+            v0 = min(15, vel + 2) if sh == "a" else vel
+            raw_exp.append((t, 0, idx, ("T", t, voice, hz, BASE_DUTY[voice] * PW[v0] // 500)))
+            if sh == "a" and v0 != vel and t + 32 < end_t:
+                raw_exp.append((t + 32, 1, voice, ("T", t + 32, voice, hz, BASE_DUTY[voice] * PW[vel] // 500)))
+            elif sh == "p":
+                cur_v = v0
+                for off_ms, sub in ((48, 2), (160, 4), (352, 6)):
+                    if t + off_ms >= end_t:
+                        break
+                    nv = vel - sub if vel > sub + 1 else (1 if vel > 1 else vel)
+                    if nv != cur_v:
+                        cur_v = nv
+                        raw_exp.append((t + off_ms, 1, voice, ("T", t + off_ms, voice, hz, BASE_DUTY[voice] * PW[nv] // 500)))
+            elif sh == "v":
+                age = 192
+                while t + age < end_t:
+                    ph = ((age - 192) >> 4) & 7
+                    vhz = hz + int(hz * vib_permil[ph] / 1000)
+                    raw_exp.append((t + age, 1, voice, ("T", t + age, voice, vhz, BASE_DUTY[voice] * PW[vel] // 500)))
+                    age += 16
         elif typ == verify.OFF:
-            exp.append(("S", t, voice, 0, 0))
+            raw_exp.append((t, 0, idx, ("S", t, voice, 0, 0)))
+    raw_exp.sort(key=lambda x: (x[0], x[1], x[2]))
+    exp = [x[3] for x in raw_exp]
     for v in range(4):  # the END event silences every buzzer
         exp.append(("S", d["length_ms"], v, 0, 0))
     exp_keys = {(e[1], e[2]) for e in exp if e[0] == "S"}  # silences the song itself asks for

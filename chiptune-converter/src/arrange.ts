@@ -13,7 +13,7 @@ import { checkContour, placeLine, placeMelodyRelay } from './place';
 import { buildBeatGridFromTracks } from './score';
 import { buildPhraseWindows, countStructuralSections } from './structure';
 import { analyzeTonality } from './tonality';
-import { DEFAULTS, drumId, InTrack, Note, Options, Role, VNote } from './types';
+import { DEFAULTS, drumId, InTrack, Note, NoteShape, Options, Role, VNote } from './types';
 import { voiceHarmony } from './voicelead';
 
 export { DEFAULTS, drumId };
@@ -73,19 +73,47 @@ export interface Arranged {
   report: Report;
 }
 
-function roleToMidiVel(role: Role, noteVel01: number, mix: Options['mix']): number {
+function roleToMidiVel(role: Role, noteVel01: number, metricW: number, mix: Options['mix']): number {
   const baseNibble =
     role === 'melody' ? mix[0] :
     role === 'bass' ? mix[1] :
     role === 'counter' ? mix[2] :
-    role === 'arp' ? Math.max(6, mix[3] - 1) : mix[3];
-  const nibble =
-    role === 'melody'
-      ? (noteVel01 < 0.22 ? Math.max(12, baseNibble - 1) : baseNibble)
-      : noteVel01 < 0.25
-        ? Math.max(5, baseNibble - 1)
-        : baseNibble;
+    role === 'arp' ? Math.max(5, mix[3] - 1) : mix[3];
+
+  // Expressive phrase-arch & metric dynamics while strictly preserving lead > bass >= counter > inner hierarchy
+  let delta = 0;
+  if (role === 'melody') {
+    if (noteVel01 < 0.18) delta = -2;
+    else if (noteVel01 < 0.36) delta = -1;
+    if (metricW >= 0.90 && delta < 0) delta += 1;
+  } else {
+    if (noteVel01 < 0.20) delta = -2;
+    else if (noteVel01 < 0.42) delta = -1;
+    if (metricW >= 0.92 && noteVel01 >= 0.72 && delta < 0) delta += 1;
+  }
+  const minFloor = role === 'melody' ? Math.min(baseNibble, 12) : role === 'bass' ? Math.min(baseNibble, 8) : 4;
+  const nibble = Math.max(minFloor, Math.min(baseNibble, baseNibble + delta));
   return Math.max(1, Math.min(127, Math.round((nibble / 15) * 127)));
+}
+
+function chooseNoteShape(role: Role, n: Note, metricW: number, opts: Options): NoteShape | undefined {
+  if (!opts.shapes) return undefined;
+  const dur = n.end - n.start;
+  if (role === 'melody') {
+    if (opts.vibrato && dur >= 0.42) return 'v';
+    if (dur >= 0.085 && (metricW >= 0.55 || n.vel >= 0.65)) return 'a';
+    return 's';
+  }
+  if (role === 'bass') {
+    return dur >= 0.14 ? 'p' : 's';
+  }
+  if (role === 'counter') {
+    return dur >= 0.16 && metricW >= 0.50 ? 'a' : 's';
+  }
+  if (role === 'inner') {
+    return dur >= 0.22 ? 'p' : 's';
+  }
+  return 's';
 }
 
 function articulateStream(
@@ -130,7 +158,7 @@ export function arrange(tracks: InTrack[], partial: Partial<Options> = {}): Arra
   const parts = extractParts(tracks, grid, opts);
 
   const rawAllPitched = [...parts.melody, ...parts.bass, ...parts.counter, ...parts.inner];
-  const tonality = analyzeTonality(rawAllPitched, grid);
+  const tonality = analyzeTonality(rawAllPitched, grid, opts.keySignatures);
   const phraseWins = buildPhraseWindows(rawAllPitched, grid);
   const sectionCount = countStructuralSections(phraseWins);
 
@@ -143,8 +171,24 @@ export function arrange(tracks: InTrack[], partial: Partial<Options> = {}): Arra
   const chords = opts.chords ? detectChords(chordInputNotes, bassPlacedRaw.notes, grid, tonality) : [];
   const bassArranged = arrangeBass(bassPlacedRaw.notes, chords, grid, opts);
 
+  // Merge non-root chord tones harvested from thinned broken-bass figures into inner harmony when inner is sparse!
+  const effectiveInner: Note[] = [...parts.inner];
+  if (bassArranged.bloomedInner.length > 0) {
+    for (const bn of bassArranged.bloomedInner) {
+      let existing = 0;
+      for (const en of parts.inner) {
+        if (en.end <= bn.start + 0.01) continue;
+        if (en.start >= bn.end - 0.01) break;
+        existing++;
+        if (existing >= 2) break;
+      }
+      if (existing < 2) effectiveInner.push(bn);
+    }
+    effectiveInner.sort((a, b) => a.start - b.start || a.midi - b.midi);
+  }
+
   const harmony = voiceHarmony(
-    parts.inner,
+    effectiveInner,
     parts.counter,
     melPlaced.notes,
     bassArranged.notes,
@@ -152,6 +196,7 @@ export function arrange(tracks: InTrack[], partial: Partial<Options> = {}): Arra
     grid,
     opts,
     bassArranged.thinned > 0,
+    tonality,
   );
 
   const artMelody = articulateStream(melPlaced.notes, 'melody', opts.gapMs);
@@ -161,19 +206,59 @@ export function arrange(tracks: InTrack[], partial: Partial<Options> = {}): Arra
 
   const pitchedItems: SchedItem[] = [];
   for (const n of artMelody) {
-    pitchedItems.push({ start: n.start, end: n.end, midi: n.midi, vel: roleToMidiVel('melody', n.vel, opts.mix), role: 'melody' });
+    const mw = grid.metricWeight(n.start);
+    pitchedItems.push({
+      start: n.start,
+      end: n.end,
+      midi: n.midi,
+      vel: roleToMidiVel('melody', n.vel, mw, opts.mix),
+      role: 'melody',
+      shape: chooseNoteShape('melody', n, mw, opts),
+    });
   }
   for (const n of artBass) {
-    pitchedItems.push({ start: n.start, end: n.end, midi: n.midi, vel: roleToMidiVel('bass', n.vel, opts.mix), role: 'bass' });
+    const mw = grid.metricWeight(n.start);
+    pitchedItems.push({
+      start: n.start,
+      end: n.end,
+      midi: n.midi,
+      vel: roleToMidiVel('bass', n.vel, mw, opts.mix),
+      role: 'bass',
+      shape: chooseNoteShape('bass', n, mw, opts),
+    });
   }
   for (const n of artCounter) {
-    pitchedItems.push({ start: n.start, end: n.end, midi: n.midi, vel: roleToMidiVel('counter', n.vel, opts.mix), role: 'counter' });
+    const mw = grid.metricWeight(n.start);
+    pitchedItems.push({
+      start: n.start,
+      end: n.end,
+      midi: n.midi,
+      vel: roleToMidiVel('counter', n.vel, mw, opts.mix),
+      role: 'counter',
+      shape: chooseNoteShape('counter', n, mw, opts),
+    });
   }
   for (const n of artInner) {
-    pitchedItems.push({ start: n.start, end: n.end, midi: n.midi, vel: roleToMidiVel('inner', n.vel, opts.mix), role: 'inner' });
+    const mw = grid.metricWeight(n.start);
+    pitchedItems.push({
+      start: n.start,
+      end: n.end,
+      midi: n.midi,
+      vel: roleToMidiVel('inner', n.vel, mw, opts.mix),
+      role: 'inner',
+      shape: chooseNoteShape('inner', n, mw, opts),
+    });
   }
   for (const n of harmony.arpNotes) {
-    pitchedItems.push({ start: n.start, end: n.end, midi: n.midi, vel: roleToMidiVel('arp', n.vel, opts.mix), role: 'arp' });
+    const mw = grid.metricWeight(n.start);
+    pitchedItems.push({
+      start: n.start,
+      end: n.end,
+      midi: n.midi,
+      vel: roleToMidiVel('arp', n.vel, mw, opts.mix),
+      role: 'arp',
+      shape: chooseNoteShape('arp', n, mw, opts),
+    });
   }
 
   const pitchCap = opts.buzzers === 3 ? 3 : 4;
@@ -297,7 +382,7 @@ export function arrange(tracks: InTrack[], partial: Partial<Options> = {}): Arra
 
   const report: Report = {
     buzzers: opts.buzzers,
-    key: tonality.primary.name,
+    key: tonality.summary,
     sections: sectionCount,
     melody: {
       track: parts.melodyTrack,
@@ -321,8 +406,8 @@ export function arrange(tracks: InTrack[], partial: Partial<Options> = {}): Arra
       kept: keptByRole.counter,
     },
     inner: {
-      total: parts.inner.length,
-      keptAsNotes: keptByRole.inner,
+      total: effectiveInner.length,
+      keptAsNotes: Math.min(effectiveInner.length, keptByRole.inner),
       arpGroups: harmony.arpGroups,
       arpSlices: keptByRole.arp,
       doublesDropped: harmony.doublesDropped,

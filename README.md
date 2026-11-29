@@ -4,13 +4,14 @@
 
 ## Repository Layout
 
-- **`chiptune-converter/`** — **Engine 3** MIDI-to-CT1 chiptune arranger & Cloudflare Pages publisher (TypeScript / Node 18+).
-  - Two-stage polyphonic piano hand & Huron perceptual voice separation (`src/voices.ts`)
-  - Section-aware multi-track Lead Relay & Bass Relay (`src/roles.ts`, `src/melody.ts`)
-  - 14-quality Viterbi chord analysis & 4-part guide-tone voice-leading (`src/chords.ts`, `src/voicelead.ts`)
-  - Exact Arkin–Silverberg min-cost flow voice selection + channel-locked Buzzer 1 Lead / Buzzer 2 Bass (`src/flow.ts`, `src/assign.ts`)
-  - Transient drum ducking on Buzzer 4, vocal syllable articulation, passive-buzzer anti-resonance placement, and ASCII OLED title cleanup (`src/arrange.ts`, `src/place.ts`, `src/text.ts`)
-- **`esp32-player/`** — 4-buzzer ESP32 Arduino firmware (`esp32_player/`), buzzer frequency-response calibration sketch (`ESP32_Buzzer_Sweep/`), sample songs, and full host C++ unit & hardware simulation test suite (`tests/run_all_tests.sh`).
+- **`chiptune-converter/`** — **Engine 4** MIDI-to-CT1 chiptune arranger & Cloudflare Pages publisher (TypeScript / Node 18+).
+  - Full MIDI ingestion (`CC64` damper pedal, `CC7 × CC11` channel gain, song-relative `[p96]` velocity normalization, MIDI key signatures, duplicate-trigger collapse) (`src/cli.ts`, `src/score.ts`)
+  - Three-stage polyphonic piano hand & Huron perceptual voice separation + windowed anti-pedal filter + wide broken-chord LH arpeggio bloom (`src/voices.ts`)
+  - Homorhythmic harmony-twin separation, explicit title/treble octave-layer preference, solo guitar/baritone intro relay, and Konzertmeister foreground solo takeover (`src/roles.ts`)
+  - Modulating Viterbi key-center tracking (`Dm -> Em`, `G -> G#`) & functional cadence grammar (`ii/iiø7 -> V7 -> I`, `vii°7 -> i`, secondary dominants) (`src/tonality.ts`, `src/chords.ts`)
+  - Joint 4-part Huron contrapuntal solver (parallel 5th/8ve prohibition, direct/hidden perfect-interval penalty, leading-tone & chordal-7th resolution, acoustic low-interval limit) (`src/voicelead.ts`)
+  - Exact Arkin–Silverberg min-cost flow voice selection, channel-locked Buzzer 1 Lead / Buzzer 2 Bass, transient drum ducking, phrase-arch dynamics, and optional `--shapes` / `--vibrato` hardware note shaping (`~s`, `~a`, `~p`, `~v`) (`src/flow.ts`, `src/assign.ts`, `src/arrange.ts`, `src/text.ts`)
+- **`esp32-player/`** — 4-buzzer ESP32 Arduino firmware (`esp32_player/`) with click-free phase-continuous LEDC PWM, real-time `~s`/`~a`/`~p`/`~v` hardware note envelopes & delayed 6.25 Hz vibrato, buzzer frequency-response calibration sketch (`ESP32_Buzzer_Sweep/`), sample songs, and host C++ unit & hardware simulation test suite (`tests/run_all_tests.sh`).
 - **`MIDI/`** — 10 real-world piano & multi-track test MIDI files.
 - **`ESP32_Chiptune_Wiring_QuickRef.pdf`** — Hardware wiring reference (GPIO 25/26/27/32 -> 1k -> 2N3904 -> passive buzzer + 100 ohm to 5V + flyback diode; buttons GPIO 13/14/18/19; OLED SDA 21 / SCL 22).
 - **`chiptune-converter.zip` & `esp32-player.zip`** — Ready-to-use standalone archives (`chiptune-converter.zip` includes prebuilt `dist/` and runtime `node_modules/`).
@@ -22,7 +23,7 @@ Convert all MIDIs in a folder (4-buzzer mode) and publish to Cloudflare Pages:
 ```powershell
 cd chiptune-converter
 Remove-Item out -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem "..\MIDI" -Filter *.mid | ForEach-Object { node dist/cli.js $_.FullName out --buzzers 4 }
+Get-ChildItem "..\MIDI" -Filter *.mid | ForEach-Object { node dist/cli.js $_.FullName out --buzzers 4 --shapes --vibrato }
 node dist/publish.js out
 ```
 

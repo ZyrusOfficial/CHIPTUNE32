@@ -4,7 +4,7 @@
 // +1/+2 semitone shifts or relative minor <-> major shifts) are tracked accurately.
 
 import { BeatGrid } from './score';
-import { KeySignature, KeySpan, Note, NOTE_NAMES } from './types';
+import { InKeySig, KeySignature, KeySpan, Note, NOTE_NAMES } from './types';
 
 // Temperley / Krumhansl hybrid profiles (normalized internally) — strong tonic/dominant/mediant separation.
 const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
@@ -49,17 +49,19 @@ function makeKey(stateIdx: number, confidence: number): KeySignature {
 
 export interface TonalityModel {
   primary: KeySignature;
+  summary: string;
   spans: KeySpan[];
   keyAt(sec: number): KeySignature;
   isScaleTone(pc: number, sec: number): boolean;
   diatonicChordBonus(rootPc: number, intervals: number[], sec: number): number;
 }
 
-export function analyzeTonality(notes: Note[], grid: BeatGrid): TonalityModel {
+export function analyzeTonality(notes: Note[], grid: BeatGrid, midiKeySigs?: InKeySig[]): TonalityModel {
   if (notes.length === 0) {
     const fallback = makeKey(0, 0);
     return {
       primary: fallback,
+      summary: fallback.name,
       spans: [{ ...fallback, start: 0, end: grid.duration }],
       keyAt: () => fallback,
       isScaleTone: (pc) => MAJOR_SCALE_MASK[((pc % 12) + 12) % 12] === 1,
@@ -114,11 +116,26 @@ export function analyzeTonality(notes: Note[], grid: BeatGrid): TonalityModel {
 
   for (let w = 0; w < W; w++) {
     const totalW = windows[w].hist.reduce((a, b) => a + b, 0);
+    const midT = 0.5 * (windows[w].start + windows[w].end);
+    let activeKs: InKeySig | undefined;
+    if (midiKeySigs && midiKeySigs.length > 0) {
+      activeKs = midiKeySigs[0];
+      for (const ks of midiKeySigs) if (ks.time <= midT + 0.05) activeKs = ks;
+    }
     for (let k = 0; k < 24; k++) {
       const prof = k < 12 ? MAJOR_PROFILE : MINOR_PROFILE;
       const emit = totalW > 0.05 ? pearson(windows[w].hist, prof, k % 12) : globalScore[k] * 0.5;
-      // Gentle pull toward global tonic unless local window strongly supports a new key
-      const score = emit + 0.12 * globalScore[k];
+      let ksBonus = 0;
+      if (activeKs) {
+        const exactMatch = (k % 12) === activeKs.tonic && (k < 12 ? 'major' : 'minor') === activeKs.mode;
+        const relMatch =
+          (activeKs.mode === 'major' && k >= 12 && (activeKs.tonic + 9) % 12 === k % 12) ||
+          (activeKs.mode === 'minor' && k < 12 && (k + 9) % 12 === activeKs.tonic);
+        if (exactMatch) ksBonus = 0.14;
+        else if (relMatch) ksBonus = 0.10;
+      }
+      // Subtle global anchor while letting genuine modulations win cleanly on bar 1 of a key shift
+      const score = emit + 0.06 * globalScore[k] + ksBonus;
       if (w === 0) {
         dp[0][k] = score;
       } else {
@@ -127,14 +144,11 @@ export function analyzeTonality(notes: Note[], grid: BeatGrid): TonalityModel {
         for (let p = 0; p < 24; p++) {
           let trans = 0;
           if (p !== k) {
-            // Relative major/minor (e.g. C maj <-> A min) is a very natural tonal shift;
-            // +1/+2 semitone truck-driver modulation or fifth modulation costs moderate penalty;
-            // arbitrary distant shifts cost higher penalty.
             const relMajorMinor =
               (p < 12 && k >= 12 && (p + 9) % 12 === k % 12) ||
               (p >= 12 && k < 12 && (k + 9) % 12 === p % 12);
             const sameModeStep = (p < 12) === (k < 12) && [1, 2, 5, 7, 10, 11].includes((k - p + 12) % 12);
-            trans = relMajorMinor ? -0.22 : sameModeStep ? -0.42 : -0.62;
+            trans = relMajorMinor ? -0.20 : sameModeStep ? -0.30 : -0.48;
           }
           const cand = dp[w - 1][p] + trans + score;
           if (cand > bestPrev) {
@@ -210,5 +224,19 @@ export function analyzeTonality(notes: Note[], grid: BeatGrid): TonalityModel {
     return allInScale ? 0.05 : -0.04;
   };
 
-  return { primary, spans, keyAt, isScaleTone, diatonicChordBonus };
+  // Build concise human-readable key summary highlighting genuine key-center modulations (non-relative >= 12s spans)
+  const majorKeyCenter = (s: KeySpan) => (s.mode === 'major' ? s.tonic : (s.tonic + 3) % 12);
+  const sigSpans = spans.filter((s) => s.end - s.start >= 12.0);
+  const distinctNames: string[] = [];
+  let prevCenter = -1;
+  for (const s of sigSpans) {
+    const c = majorKeyCenter(s);
+    if (c !== prevCenter) {
+      if (distinctNames[distinctNames.length - 1] !== s.name) distinctNames.push(s.name);
+      prevCenter = c;
+    }
+  }
+  const summary = distinctNames.length >= 2 ? distinctNames.slice(0, 4).join(' -> ') : primary.name;
+
+  return { primary, summary, spans, keyAt, isScaleTone, diatonicChordBonus };
 }

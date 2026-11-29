@@ -46,7 +46,8 @@ def decode_text(path):
     body = lines[1:]
     assert len(body) == count, f"{len(body)} event lines but header says {count}"
     last_vel = [15, 15, 15, 15]
-    events, t = [], 0
+    last_shape = ["s", "s", "s", "s"]
+    events, shapes, t = [], [], 0
     for n, line in enumerate(body, start=2):
         i = 0
         while i < len(line) and line[i].isdigit():
@@ -56,15 +57,21 @@ def decode_text(path):
         code, rest = line[i], line[i + 1:]
         if code in "ABCF":
             voice = 3 if code == "F" else ord(code) - 65
-            val, _, vel = rest.partition(".")
+            main_part, has_tilde, sh = rest.partition("~")
+            if has_tilde:
+                assert len(sh) == 1 and sh in "sapv", f"line {n}: bad shape"
+                last_shape[voice] = sh
+            val, _, vel = main_part.partition(".")
             assert val.isdigit() and int(val) <= 127, f"line {n}: bad note"
             if vel:
                 assert len(vel) == 1 and vel in "123456789abcdef", f"line {n}: bad velocity"
                 last_vel[voice] = int(vel, 16)
             events.append((t, voice, ON, int(val), last_vel[voice]))
+            shapes.append(last_shape[voice])
         elif code in "abcf":
             assert rest == "", f"line {n}: silence takes no value"
             events.append((t, 3 if code == "f" else ord(code) - 97, OFF, 0, 0))
+            shapes.append("s")
         elif code in "DGHI":
             voice = {"D": 3, "G": 0, "H": 1, "I": 2}[code]
             val, _, vel = rest.partition(".")
@@ -73,12 +80,14 @@ def decode_text(path):
                 assert len(vel) == 1 and vel in "123456789abcdef", f"line {n}: bad velocity"
                 last_vel[voice] = int(vel, 16)
             events.append((t, voice, DRUM, int(val), last_vel[voice]))
+            shapes.append("s")
         elif code == "E":
             assert rest == "" and n == len(body) + 1, f"line {n}: E must be last and take no value"
             events.append((t, 0, CTRL, 0, 0))
+            shapes.append("s")
         else:
             raise AssertionError(f"line {n}: unknown code {code!r}")
-    return {"length_ms": length_ms, "duty": None, "events": events, "size": len(raw)}
+    return {"length_ms": length_ms, "duty": None, "events": events, "shapes": shapes, "size": len(raw)}
 
 
 def rebuild_notes(events):

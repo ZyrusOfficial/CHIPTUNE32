@@ -43,13 +43,14 @@ struct Rec : ct::Output {
   void silence(uint8_t v) override { calls.push_back({tick, 'S', v, 0, 0}); }
 };
 
-static ct::Event ev(uint32_t delta, uint8_t type, uint8_t voice, uint8_t value, uint8_t vel) {
+static ct::Event ev(uint32_t delta, uint8_t type, uint8_t voice, uint8_t value, uint8_t vel, uint8_t shape = ct::SHAPE_SUSTAIN) {
   ct::Event e;
   e.delta = delta;
   e.type = type;
   e.voice = voice;
   e.value = value;
   e.vel = vel;
+  e.shape = shape;
   return e;
 }
 
@@ -1128,6 +1129,77 @@ static void testFourBuzzers() {
   CHECK(!resumed);
 }
 
+static void testNoteShapes() {
+  // 1. Parser: ~s, ~a, ~p, ~v and sticky per-voice behavior + error handling
+  ct::Event e;
+  CHECK(parseOne("A72.c~a", e) == ct::RR_EVENT && e.voice == 0 && e.value == 72 && e.vel == 12 && e.shape == ct::SHAPE_ACCENT);
+  CHECK(parseOne("B48~p", e) == ct::RR_EVENT && e.voice == 1 && e.value == 48 && e.vel == 15 && e.shape == ct::SHAPE_PLUCK);
+  CHECK(parseOne("F64.8~v", e) == ct::RR_EVENT && e.voice == 3 && e.value == 64 && e.vel == 8 && e.shape == ct::SHAPE_VIBRATO);
+  CHECK(parseOne("A72~z", e) == ct::RR_ERROR);
+  CHECK(parseOne("A72~", e) == ct::RR_ERROR);
+  CHECK(parseOne("D0~a", e) == ct::RR_ERROR);  // drums do not take ~shape
+
+  StrSource sticky("A60.a~p\n100A62\n100B48\n100A64~s\n100E\n");
+  ct::EventReader sr(&sticky);
+  CHECK(sr.next(e) == ct::RR_EVENT && e.shape == ct::SHAPE_PLUCK && e.vel == 10);
+  CHECK(sr.next(e) == ct::RR_EVENT && e.shape == ct::SHAPE_PLUCK && e.vel == 10);  // sticky on voice 0
+  CHECK(sr.next(e) == ct::RR_EVENT && e.voice == 1 && e.shape == ct::SHAPE_SUSTAIN);  // voice 1 stays sustain
+  CHECK(sr.next(e) == ct::RR_EVENT && e.voice == 0 && e.shape == ct::SHAPE_SUSTAIN);  // back to sustain
+
+  // 2. Player SHAPE_ACCENT (~a): +2 velocity burst at t=0, settles back to base vel at +32ms
+  Rec ra;
+  ct::EventRing rga;
+  ct::Player pa(&ra, &rga);
+  rga.push(ev(0, ct::EV_ON, 0, 69, 10, ct::SHAPE_ACCENT));
+  rga.push(ev(80, ct::EV_OFF, 0, 0, 0));
+  rga.push(ev(0, ct::EV_END, 0, 0, 0));
+  pa.start();
+  runTicks(pa, ra, 90);
+  std::vector<Call> ta;
+  for (size_t i = 0; i < ra.calls.size(); i++)
+    if (ra.calls[i].tick >= 0 && ra.calls[i].kind == 'T' && ra.calls[i].voice == 0) ta.push_back(ra.calls[i]);
+  CHECK(ta.size() == 2);
+  CHECK(ta[0].tick == 0 && ta[0].duty == ct::pulseWidth(12));
+  CHECK(ta[1].tick == 32 && ta[1].duty == ct::pulseWidth(10) && ta[1].hz == ta[0].hz);
+
+  // 3. Player SHAPE_PLUCK (~p): 3-stage natural string decay at 48ms, 160ms, 352ms with constant pitch
+  Rec rp;
+  ct::EventRing rgp;
+  ct::Player pp(&rp, &rgp);
+  rgp.push(ev(0, ct::EV_ON, 1, 57, 12, ct::SHAPE_PLUCK));
+  rgp.push(ev(420, ct::EV_OFF, 1, 0, 0));
+  rgp.push(ev(0, ct::EV_END, 0, 0, 0));
+  pp.start();
+  runTicks(pp, rp, 430);
+  std::vector<Call> tp;
+  for (size_t i = 0; i < rp.calls.size(); i++)
+    if (rp.calls[i].tick >= 0 && rp.calls[i].kind == 'T' && rp.calls[i].voice == 1) tp.push_back(rp.calls[i]);
+  CHECK(tp.size() == 4);
+  CHECK(tp[0].tick == 0 && tp[0].duty == ct::pulseWidth(12));
+  CHECK(tp[1].tick == 48 && tp[1].duty == ct::pulseWidth(10));
+  CHECK(tp[2].tick == 160 && tp[2].duty == ct::pulseWidth(8));
+  CHECK(tp[3].tick == 352 && tp[3].duty == ct::pulseWidth(6));
+
+  // 4. Player SHAPE_VIBRATO (~v): steady pitch 0..191ms, delayed 6.25Hz vibrato starting at 192ms
+  Rec rv;
+  ct::EventRing rgv;
+  ct::Player pv(&rv, &rgv);
+  rgv.push(ev(0, ct::EV_ON, 0, 69, 15, ct::SHAPE_VIBRATO));  // A4 = 440 Hz
+  rgv.push(ev(360, ct::EV_OFF, 0, 0, 0));
+  rgv.push(ev(0, ct::EV_END, 0, 0, 0));
+  pv.start();
+  runTicks(pv, rv, 370);
+  std::vector<Call> tv;
+  for (size_t i = 0; i < rv.calls.size(); i++)
+    if (rv.calls[i].tick >= 0 && rv.calls[i].kind == 'T' && rv.calls[i].voice == 0) tv.push_back(rv.calls[i]);
+  CHECK(tv.size() > 5);
+  CHECK(tv[0].tick == 0 && tv[0].hz == 440);
+  CHECK(tv[1].tick == 192 && tv[1].hz > 440 && tv[1].hz <= 444);
+  bool wentBelow = false;
+  for (size_t i = 1; i < tv.size(); i++) if (tv[i].hz < 440 && tv[i].hz >= 436) wentBelow = true;
+  CHECK(wentBelow);
+}
+
 int main() {
   testParser();
   testLinesAndHeader();
@@ -1147,6 +1219,7 @@ int main() {
   testPlayerStallStopDrums();
   testLoudness();
   testFourBuzzers();
+  testNoteShapes();
   printf("%d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }

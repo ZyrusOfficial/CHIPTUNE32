@@ -1,13 +1,14 @@
-# chiptune-converter (engine 3)
+# chiptune-converter (engine 4)
 
 Turns any MIDI file (single-track piano covers, multi-track band/anime arrangements, game OSTs) into a clean, expressive song file for the 4-buzzer ESP32 player, and can publish your song folder straight to Cloudflare Pages.
 
 Needs Node 18 or newer. `dist/` is already built and `node_modules/` is included inside `chiptune-converter.zip`, so there is nothing to install when using the zip.
 
-    node dist/cli.js song.mid out_dir --buzzers 4         # converts, writes out_dir/song.ct and out_dir/catalog.txt
-    node dist/cli.js song.mid out_dir --buzzers 4 --publish  # ...and uploads the whole out_dir
-    node dist/publish.js --setup my-project-name          # one time: creates the Cloudflare Pages project (run `npx wrangler login` first)
-    node dist/publish.js out_dir                          # upload an existing folder
+    node dist/cli.js song.mid out_dir --buzzers 4                    # converts (compatible with both original & updated 4-buzzer firmware)
+    node dist/cli.js song.mid out_dir --buzzers 4 --shapes --vibrato # adds hardware ~a accent, ~p pluck decay & ~v delayed vibrato (updated firmware)
+    node dist/cli.js song.mid out_dir --buzzers 4 --publish          # ...and uploads the whole out_dir
+    node dist/publish.js --setup my-project-name                     # one time: creates the Cloudflare Pages project (run `npx wrangler login` first)
+    node dist/publish.js out_dir                                     # upload an existing folder
 
 Run `node dist/cli.js` without arguments for all options. The tool prints a **Tracks** list (which MIDI track became melody, relay, bass, counter-melody, chords, drums) and a **What was kept** report. Read them: if you want a different melody track, convert again with `--lead N`.
 
@@ -41,16 +42,16 @@ Run `node dist/cli.js` without arguments for all options. The tool prints a **Tr
 8. **OLED-clean titles & CT1 output (`src/text.ts`, `src/encode.ts`, `src/publish.ts`).** Normalizes fullwidth punctuation (`：`, `｜`, `！`), strips Latin accents (`Café` -> `Cafe`), removes redundant CJK duplicates when a readable ASCII title is present (e.g. `千本桜(Senbonsakura)` -> `Senbonsakura`), and strips repeated `.mid.mid` extensions so titles render cleanly on the 128x32 SSD1306 OLED without `???` blocks.
 
 ## Options worth knowing
-`--name "Title"`, `--buzzers 3|4`, `--lead N`, `--bass N[,N]`, `--lead-range 60-96`, `--bass-range 45-64`, `--other-range 55-91`, `--min-note-ms 30`,
+`--name "Title"`, `--buzzers 3|4`, `--shapes` (`~a` attack accent, `~p` piano/bass pluck decay, `~s` sustain), `--vibrato` (delayed 6.25 Hz `~v` vibrato on long melody notes; implies `--shapes`), `--lead N`, `--bass N[,N]`, `--lead-range 60-96`, `--bass-range 45-64`, `--other-range 55-91`, `--min-note-ms 30`,
 `--gap-ms 6`, `--mix 15,12,9,7`, `--no-chords`, `--bass-busy 4`, `--arp-pattern updown`, `--no-arp`, `--arp-step-ms 33`, `--arp-notes 3`, `--no-drums`, `--quantize 16`,
 `--response file.json`, `--settings file.json`, `--json`, `--bin`, `--publish`, `--quiet`.
 
 ## Measured across all 10 real songs in `MIDI/` (`--buzzers 4`)
 - **Added octave jumps / contour mismatches in melody:** `0` across all 10 songs (`0/10`).
-- **Voicing bounds:** `0%` chord notes under bass and `0%` chord notes above melody across all 10 songs.
-- **Channel stream lock:** `B1 = 100%` lead melody across all 10 songs; `B2 = 97–100%` bass across all 10 songs.
-- **Section melody coverage:** `97–100%` on piano covers; `83–98%` on multi-track band arrangements (up from `40–55%` in Engine 2 via automatic Lead & Bass Relay).
-- **4-buzzer arpeggio spam:** `0` fast arpeggio sirens in 4-buzzer mode (100% real guide-tone harmony & counterpoint), while 3-buzzer mode automatically synthesizes chord-tone arpeggios.
+- **Voicing bounds:** `0%` chord notes under bass across all 10 songs (`0/10`) and `0%` chord notes above melody across all 10 songs (`0/10`).
+- **Channel stream lock:** `B1 = 100%` lead melody across all 10 songs; `B2 = 99–100%` bass across all 10 songs.
+- **Section melody coverage:** `97–100%` across all 10 songs (including solo guitar intros, brass bridges, and overlapping two-piano foreground takeovers).
+- **Modulating tonality & counterpoint:** Tracks mid-song key modulations (`G major -> G# major`, `F major -> G major`, `D minor -> ...`), blooms wide broken-chord left-hand arpeggios onto Buzzers 3 & 4, and enforces Huron's acoustic low-interval limit and parallel-5th/8ve prohibition.
 
 ## Tests
 `bash tests/run_tests.sh` runs all converter verification suites:

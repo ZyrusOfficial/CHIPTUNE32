@@ -5,7 +5,7 @@
 //      chopping 3.6s bass roots to 52ms or leaking low chord tones into the melody.
 //   3. Expressive grace-note tagging so short stepwise melodic pickups stay attached to the melody stream.
 
-import { InNote, InTrack, Note, Options } from './types';
+import { InNote, InPedal, InTrack, Note, Options } from './types';
 
 export interface BarInfo {
   bar: number;
@@ -137,31 +137,59 @@ export function buildBeatGridFromTracks(tracks: InTrack[], opts: Options): BeatG
 }
 
 /**
+ * Computes song-wide reference velocity ceiling (96th percentile across all pitched tracks)
+ * so songs mastered at low MIDI velocity ceilings (e.g. vel 12..17 or 2..53 or 9..74) retain
+ * both inter-track mix hierarchy AND full intra-song dynamic expression (pp -> ff).
+ */
+export function computeSongVelocityCeiling(tracks: InTrack[]): number {
+  const vels: number[] = [];
+  for (const t of tracks) {
+    if (t.percussion || t.channel === 9) continue;
+    for (const n of t.notes) {
+      if (n.duration > 0 && n.velocity > 0) vels.push(n.velocity);
+    }
+  }
+  if (vels.length === 0) return 100;
+  vels.sort((a, b) => a - b);
+  const p96 = vels[Math.min(vels.length - 1, Math.floor(vels.length * 0.96))];
+  return Math.max(18, Math.min(127, p96));
+}
+
+/**
  * Normalizes raw notes from a MIDI track:
- *  - Collapses identical-pitch double triggers within 12 ms.
+ *  - Normalizes velocity relative to song dynamic ceiling (`velCeiling`).
+ *  - Collapses identical-pitch double triggers / attack+pedal duplicates within 18 ms.
+ *  - Applies MIDI CC64 sustain-pedal extension cleanly without blurring stepwise melody lines.
  *  - Drops micro-glitches < minNoteMs unless the entire track is short notes (tiny_notes fixture!).
  *  - Identifies rolled chords (arpeggiated chord onsets sharing common sustain) and tags them with `rollId`.
  *  - Identifies short stepwise ornamental grace notes (`grace = true`).
  */
-export function normalizeTrackNotes(raw: InNote[], trackIdx: number, minNoteMs = 25): Note[] {
+export function normalizeTrackNotes(
+  raw: InNote[],
+  trackIdx: number,
+  minNoteMs = 25,
+  velCeiling = 110,
+  pedals?: InPedal[],
+): Note[] {
   if (raw.length === 0) return [];
+  const ceil = Math.max(18, velCeiling);
   const sorted: Note[] = raw
     .filter((n) => n.duration > 0 && n.midi >= 0 && n.midi <= 127)
     .map((n) => ({
       start: n.time,
       end: n.time + n.duration,
       midi: n.midi,
-      vel: Math.max(0.05, Math.min(1, n.velocity / 127)),
+      vel: Math.max(0.06, Math.min(1, n.velocity / ceil)),
       sourceTrack: trackIdx,
     }))
     .sort((a, b) => a.start - b.start || a.midi - b.midi || b.end - a.end);
   if (sorted.length === 0) return [];
 
-  // 1. Collapse identical-pitch double triggers within 12 ms on the same track.
+  // 1. Collapse identical-pitch double triggers / pedal-attack duplicates within 18 ms on the same track.
   const deduped: Note[] = [];
   for (const n of sorted) {
     let merged = false;
-    for (let k = deduped.length - 1; k >= 0 && n.start - deduped[k].start <= 0.012; k--) {
+    for (let k = deduped.length - 1; k >= 0 && n.start - deduped[k].start <= 0.018; k--) {
       if (deduped[k].midi === n.midi) {
         deduped[k].end = Math.max(deduped[k].end, n.end);
         deduped[k].vel = Math.max(deduped[k].vel, n.vel);
@@ -170,6 +198,30 @@ export function normalizeTrackNotes(raw: InNote[], trackIdx: number, minNoteMs =
       }
     }
     if (!merged) deduped.push(n);
+  }
+
+  // 1b. Apply MIDI CC64 sustain-pedal extension (capped & anti-blur for stepwise lines).
+  if (pedals && pedals.length > 0) {
+    let pIdx = 0;
+    for (let i = 0; i < deduped.length; i++) {
+      const n = deduped[i];
+      while (pIdx < pedals.length && pedals[pIdx].end <= n.end) pIdx++;
+      if (pIdx >= pedals.length) break;
+      const ped = pedals[pIdx];
+      // Note was active while damper pedal was depressed
+      if (ped.start <= n.end + 0.015 && ped.end > n.end) {
+        let limit = Math.min(ped.end, n.start + 1.8);
+        for (let j = i + 1; j < deduped.length && deduped[j].start < limit; j++) {
+          const m = deduped[j];
+          // Stop sustain if same pitch re-strikes OR if a stepwise melodic neighbor (1..2 st) enters right above/below
+          if (m.midi === n.midi || (n.midi >= 58 && Math.abs(m.midi - n.midi) <= 2 && m.start > n.start + 0.04)) {
+            limit = Math.min(limit, m.start);
+            break;
+          }
+        }
+        if (limit > n.end) n.end = limit;
+      }
+    }
   }
 
   // 2. Filter sub-minNoteMs glitches ONLY when the track primarily contains normal-length notes.

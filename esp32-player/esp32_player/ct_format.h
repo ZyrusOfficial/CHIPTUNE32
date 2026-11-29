@@ -8,6 +8,7 @@
 namespace ct {
 
 enum EventType : uint8_t { EV_ON = 0, EV_OFF = 1, EV_DRUM = 2, EV_END = 3 };
+enum NoteShape : uint8_t { SHAPE_SUSTAIN = 0, SHAPE_ACCENT = 1, SHAPE_PLUCK = 2, SHAPE_VIBRATO = 3 };
 
 struct Event {
   uint32_t delta;  // milliseconds since the previous event
@@ -15,6 +16,7 @@ struct Event {
   uint8_t voice;   // buzzer 0-3
   uint8_t value;   // MIDI note (ON) or drum id (DRUM)
   uint8_t vel;     // loudness 1-15 (0 when not used)
+  uint8_t shape;   // NoteShape 0-3 (0 = SHAPE_SUSTAIN)
 };
 
 struct Header {
@@ -70,7 +72,10 @@ class EventReader {
   static const size_t kMaxLine = 96;
 
   explicit EventReader(ByteSource* src) : src_(src), line_(0), err_(nullptr) {
-    for (int i = 0; i < 4; i++) vel_[i] = 15;
+    for (int i = 0; i < 4; i++) {
+      vel_[i] = 15;
+      shape_[i] = SHAPE_SUSTAIN;
+    }
   }
 
   // Reads the first line. Call once before next().
@@ -154,6 +159,19 @@ class EventReader {
     return true;
   }
 
+  bool parseShape(const char*& p, int& sh) {
+    sh = -1;
+    if (*p != '~') return true;
+    ++p;
+    if (*p == 's') sh = SHAPE_SUSTAIN;
+    else if (*p == 'a') sh = SHAPE_ACCENT;
+    else if (*p == 'p') sh = SHAPE_PLUCK;
+    else if (*p == 'v') sh = SHAPE_VIBRATO;
+    else return false;
+    ++p;
+    return true;
+  }
+
   ReadResult parseEvent(const char* p, Event& e) {
     uint32_t delta = 0;
     if (detail::isDigit(*p) && !detail::parseUint(p, delta)) return bad("time step too large");
@@ -162,13 +180,18 @@ class EventReader {
     ++p;
     uint32_t value = 0;
     int vel = -1;
+    int sh = -1;
+    e.shape = SHAPE_SUSTAIN;
     if ((code >= 'A' && code <= 'C') || code == 'F') {  // note on buzzer 1, 2, 3, 4
       if (!detail::parseUint(p, value) || value > 127) return bad("bad note number");
       if (!parseVel(p, vel)) return bad("bad loudness");
+      if (!parseShape(p, sh)) return bad("bad note shape");
       e.type = EV_ON;
       e.voice = (uint8_t)(code == 'F' ? 3 : code - 'A');
       if (vel >= 0) vel_[e.voice] = (uint8_t)vel;
+      if (sh >= 0) shape_[e.voice] = (uint8_t)sh;
       e.vel = vel_[e.voice];
+      e.shape = shape_[e.voice];
     } else if ((code >= 'a' && code <= 'c') || code == 'f') {
       e.type = EV_OFF;
       e.voice = (uint8_t)(code == 'f' ? 3 : code - 'a');
@@ -197,6 +220,7 @@ class EventReader {
   uint32_t line_;
   const char* err_;
   uint8_t vel_[4];
+  uint8_t shape_[4];
 };
 
 // ---- catalog.txt -----------------------------------------------------------------------------

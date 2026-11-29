@@ -1,7 +1,7 @@
 // Channel-Locked Auditory Stream Assignment + Transient Chiptune Drum Ducking.
 
 import { selectBest } from './flow';
-import { DRUM_MS, DrumHit, Role, VNote } from './types';
+import { DRUM_MS, DrumHit, NoteShape, Role, VNote } from './types';
 
 export interface SchedItem {
   start: number; // seconds
@@ -9,6 +9,7 @@ export interface SchedItem {
   midi: number;
   vel: number;   // 0..127 (mapped to 1..15 nibble by encode.ts)
   role: Role;
+  shape?: NoteShape;
 }
 
 const ROLE_PRIORITY: Record<Role, number> = {
@@ -84,6 +85,7 @@ export function assignPitchedChannels(
       midi: it.midi,
       vel: it.vel,
       role: it.role,
+      ...(it.shape ? { shape: it.shape } : {}),
     });
     freeMs[ch] = eMs;
     lastPitch[ch] = it.midi;
@@ -116,6 +118,7 @@ export function assignPitchedChannels(
             midi: prev.midi,
             vel: prev.vel,
             role: prev.role,
+            ...(prev.shape ? { shape: prev.shape } : {}),
           });
           freeMs[alt] = prevEndMs;
           lastPitch[alt] = prev.midi;

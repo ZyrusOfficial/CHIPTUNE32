@@ -3,7 +3,8 @@
 import { ChordSpan, chordAt, chordPitchClasses, orderedHarmonyPitchClasses } from './chords';
 import { placeLine } from './place';
 import { BeatGrid } from './score';
-import { Note, Options } from './types';
+import { TonalityModel } from './tonality';
+import { KeySignature, Note, Options } from './types';
 import { buildVerticalSlices, trimMonophonic } from './voices';
 
 export interface VoicedHarmony {
@@ -35,6 +36,73 @@ function isHarshSquareClash(candMidi: number, refMidi: number): boolean {
   return diff === 0 || diff === 1 || diff === 13;
 }
 
+// Acoustic Low-Interval Limit (Huron 2001, Table 1): interval-specific lower register cutoffs!
+//   - Major 2nd (2 st): muddy at or below F3 (53)
+//   - Minor 3rd (3 st): muddy at or below C#3 (49)
+//   - Major 3rd (4 st): muddy at or below B2 (47)
+function isLowMudClash(candMidi: number, refMidi: number): boolean {
+  const lo = Math.min(candMidi, refMidi);
+  const diff = Math.abs(candMidi - refMidi);
+  if (diff === 0) return true;
+  if (diff === 2 && lo <= 53) return true;
+  if (diff === 3 && lo <= 49) return true;
+  if (diff === 4 && lo <= 47) return true;
+  return false;
+}
+
+// Contrapuntal motion cost between voice A (moving prevA -> curA) and voice B (moving prevB -> curB):
+// Strictly penalizes parallel perfect 5ths & parallel octaves/unisons and hidden/direct 5ths/8ves,
+// while rewarding oblique common-tone retention and contrary motion!
+function motionPairCost(prevA: number | undefined, prevB: number | undefined, curA: number, curB: number): number {
+  if (prevA === undefined || prevB === undefined) return 0;
+  const da = curA - prevA;
+  const db = curB - prevB;
+  const prevIv = Math.abs(prevA - prevB) % 12;
+  const curIv = Math.abs(curA - curB) % 12;
+
+  if (da !== 0 && db !== 0 && da * db > 0) {
+    if (prevIv === 0 && curIv === 0) return 11.0; // Parallel octave / unison!
+    if (prevIv === 7 && curIv === 7) return 9.5;  // Parallel perfect 5th!
+    if ((curIv === 0 || curIv === 7) && Math.abs(da) > 2) return 1.8; // Direct / hidden 5th or 8ve by leap
+  }
+  if (da === 0 && db !== 0) return -0.65; // Oblique motion (common-tone retention)
+  if (da * db < 0) return -0.42;          // Contrary motion
+  return 0;
+}
+
+// Tendency-tone resolution bonus: Leading Tone (^7 -> ^1 up by semitone) & Chordal 7th (down by step -1/-2)
+function tendencyToneCost(
+  prevPitch: number | undefined,
+  curPitch: number,
+  prevChord: ChordSpan | undefined,
+  curChord: ChordSpan | undefined,
+  key: KeySignature | undefined,
+): number {
+  if (prevPitch === undefined) return 0;
+  let cost = 0;
+  const prevPc = ((prevPitch % 12) + 12) % 12;
+  const step = curPitch - prevPitch;
+
+  // 1. Leading-tone resolution (^7 -> ^1) when moving to tonic harmony
+  if (key && curChord && curChord.root === key.tonic) {
+    const leadingPc = (key.tonic + 11) % 12;
+    if (prevPc === leadingPc && prevChord && prevChord.root !== curChord.root) {
+      if (step === 1) cost -= 1.65;
+      else if (Math.abs(step) > 2) cost += 0.9;
+    }
+  }
+
+  // 2. Chordal 7th downward stepwise resolution when harmony changes root
+  if (prevChord && curChord && prevChord.root !== curChord.root) {
+    const ivInPrev = (prevPc - prevChord.root + 12) % 12;
+    if ((ivInPrev === 10 || ivInPrev === 11) && prevChord.intervals.includes(ivInPrev)) {
+      if (step === -1 || step === -2) cost -= 1.5;
+      else if (step > 0) cost += 0.75;
+    }
+  }
+  return cost;
+}
+
 function candidatesForPcInWindow(
   pc: number,
   wLo: number,
@@ -50,7 +118,9 @@ function candidatesForPcInWindow(
     const clashesMel = melOverlaps.some(
       (mn) => isHarshSquareClash(m, mn.midi) && Math.min(mn.end, mn.start + dur) - mn.start > 0.035,
     );
-    const clashesBass = bassOverlaps.some((bn) => isHarshSquareClash(m, bn.midi));
+    const clashesBass = bassOverlaps.some(
+      (bn) => isHarshSquareClash(m, bn.midi) || isLowMudClash(m, bn.midi) || (bn.midi <= 54 && Math.abs(m - bn.midi) <= 4),
+    );
     if (!clashesMel && !clashesBass) out.push(m);
     m += 12;
   }
@@ -70,6 +140,7 @@ function voiceCounterStream(
 
   const cleaned: Note[] = [];
   let dropped = 0;
+  let prevWasBassOctave = false;
   for (const cn of placed.notes) {
     const dur = cn.end - cn.start;
     const melOv = findOverlapping(melody, cn.start, cn.end);
@@ -81,29 +152,60 @@ function voiceCounterStream(
         pcDupDur += Math.min(cn.end, mn.end) - Math.max(cn.start, mn.start);
       }
     }
-    if (pcDupDur >= 0.55 * dur) {
+    if (pcDupDur >= 0.40 * dur) {
       dropped++;
       continue;
     }
 
+    let bassDupDur = 0;
+    for (const bn of bassOv) {
+      if ((((bn.midi - cn.midi) % 12) + 12) % 12 === 0) {
+        bassDupDur += Math.min(cn.end, bn.end) - Math.max(cn.start, bn.start);
+      }
+    }
+    const isBassOct = bassDupDur >= 0.65 * dur;
+    if (isBassOct && prevWasBassOctave) {
+      dropped++;
+      continue;
+    }
+    prevWasBassOctave = isBassOct;
+
     let midi = cn.midi;
     const highestBass = bassOv.length > 0 ? Math.max(...bassOv.map((b) => b.midi)) : -1;
-    while (highestBass >= 0 && midi <= highestBass + 2 && midi + 12 <= 84) midi += 12;
+    // Enforce Acoustic Low-Interval Limit on counter-melody against Bass (no 2nds/3rds against low bass <= F#3!)
+    while (
+      highestBass >= 0 &&
+      (midi <= highestBass + 4 || isLowMudClash(midi, highestBass)) &&
+      midi <= 56 &&
+      midi + 12 <= 84
+    ) {
+      midi += 12;
+    }
 
     const lowestMel = melOv.length > 0 ? Math.min(...melOv.map((m) => m.midi)) : 127;
-    if (midi >= lowestMel && midi - 12 >= Math.max(48, highestBass + 4)) {
+    if (midi >= lowestMel && midi - 12 >= Math.max(54, highestBass + 5) && !bassOv.some((bn) => isLowMudClash(midi - 12, bn.midi))) {
       midi -= 12;
     }
 
     const hasClash =
       melOv.some((mn) => isHarshSquareClash(midi, mn.midi) && Math.min(cn.end, mn.end) - Math.max(cn.start, mn.start) > 0.04) ||
-      bassOv.some((bn) => isHarshSquareClash(midi, bn.midi) && Math.min(cn.end, bn.end) - Math.max(cn.start, bn.start) > 0.04);
+      bassOv.some(
+        (bn) =>
+          (isHarshSquareClash(midi, bn.midi) || isLowMudClash(midi, bn.midi) || (bn.midi <= 54 && Math.abs(midi - bn.midi) <= 4)) &&
+          Math.min(cn.end, bn.end) - Math.max(cn.start, bn.start) > 0.04,
+      );
 
     if (hasClash) {
       if (
-        midi - 12 >= Math.max(48, highestBass + 4) &&
+        midi + 12 <= Math.min(84, lowestMel - 2) &&
+        !melOv.some((mn) => isHarshSquareClash(midi + 12, mn.midi)) &&
+        !bassOv.some((bn) => isHarshSquareClash(midi + 12, bn.midi) || isLowMudClash(midi + 12, bn.midi))
+      ) {
+        midi += 12;
+      } else if (
+        midi - 12 >= Math.max(54, highestBass + 5) &&
         !melOv.some((mn) => isHarshSquareClash(midi - 12, mn.midi)) &&
-        !bassOv.some((bn) => isHarshSquareClash(midi - 12, bn.midi))
+        !bassOv.some((bn) => isHarshSquareClash(midi - 12, bn.midi) || isLowMudClash(midi - 12, bn.midi))
       ) {
         midi -= 12;
       } else {
@@ -158,6 +260,7 @@ export function voiceHarmony(
   grid: BeatGrid,
   opts: Options,
   bassWasThinned: boolean,
+  tonality?: TonalityModel,
 ): VoicedHarmony {
   const [pLo, pHi] = opts.playable;
   const innerLo = Math.max(pLo, Math.min(52, opts.otherRange[0]));
@@ -173,8 +276,11 @@ export function voiceHarmony(
   const arpNotes: Note[] = [];
   let arpGroups = 0;
 
-  let prevAlto = 64;
-  let prevTenor = 57;
+  let prevAlto: number | undefined;
+  let prevTenor: number | undefined;
+  let prevMelPitch: number | undefined;
+  let prevBassPitch: number | undefined;
+  let prevChord: ChordSpan | undefined;
   let active3BuzzerArpChord: ChordSpan | undefined;
 
   for (let i = 0; i < slices.length; i++) {
@@ -285,13 +391,21 @@ export function voiceHarmony(
       // On 4 buzzers when Lead + Bass + Counter already sound all chord tones, do not double at the octave!
       if (distinctPcs.length === 0 && opts.buzzers === 4) continue;
       const poolPcs = distinctPcs.length > 0 ? distinctPcs : orderedPcs;
+      const curKey = tonality ? tonality.keyAt(t0) : undefined;
+      const refTenor = prevTenor ?? 60;
 
       let bestPitch: number | undefined;
       let bestCost = Infinity;
       for (let idx = 0; idx < poolPcs.length; idx++) {
         const cands = candidatesForPcInWindow(poolPcs[idx], wLo, wHi, melOv, bassOv, origDur);
         for (const p of cands) {
-          const cost = Math.abs(p - prevTenor) * 0.25 + idx * 1.2;
+          if (cntOv.some((cn) => isHarshSquareClash(p, cn.midi) || isLowMudClash(p, cn.midi))) continue;
+          const cost =
+            Math.abs(p - refTenor) * 0.25 +
+            idx * 1.15 +
+            motionPairCost(prevTenor, prevMelPitch, p, lowestMel ?? p + 7) +
+            motionPairCost(prevTenor, prevBassPitch, p, highestBass ?? p - 12) +
+            tendencyToneCost(prevTenor, p, prevChord, ch, curKey);
           if (cost < bestCost) {
             bestCost = cost;
             bestPitch = p;
@@ -301,6 +415,9 @@ export function voiceHarmony(
       if (bestPitch !== undefined) {
         tenorNotes.push({ start: t0, end: origEnd, midi: bestPitch, vel: avgVel });
         prevTenor = bestPitch;
+        if (lowestMel !== undefined) prevMelPitch = lowestMel;
+        if (highestBass !== undefined) prevBassPitch = highestBass;
+        prevChord = ch;
       }
       continue;
     }
@@ -334,17 +451,36 @@ export function voiceHarmony(
 
     if (rankedPcs.length === 0) continue;
 
+    const curKey = tonality ? tonality.keyAt(t0) : undefined;
+    const refAlto = prevAlto ?? 64;
+    const refTenor = prevTenor ?? 57;
+
     if (rankedPcs.length === 1 || sl.notes.length === 1) {
       const cands = candidatesForPcInWindow(rankedPcs[0], wLo, wHi, melOv, bassOv, origDur);
       if (cands.length > 0) {
-        cands.sort((a, b) => Math.abs(a - prevAlto) - Math.abs(b - prevAlto));
+        cands.sort((a, b) => {
+          const ca =
+            Math.abs(a - refAlto) * 0.28 +
+            motionPairCost(prevAlto, prevMelPitch, a, lowestMel ?? a + 7) +
+            motionPairCost(prevAlto, prevBassPitch, a, highestBass ?? a - 12) +
+            tendencyToneCost(prevAlto, a, prevChord, ch, curKey);
+          const cb =
+            Math.abs(b - refAlto) * 0.28 +
+            motionPairCost(prevAlto, prevMelPitch, b, lowestMel ?? b + 7) +
+            motionPairCost(prevAlto, prevBassPitch, b, highestBass ?? b - 12) +
+            tendencyToneCost(prevAlto, b, prevChord, ch, curKey);
+          return ca - cb;
+        });
         altoNotes.push({ start: t0, end: origEnd, midi: cands[0], vel: avgVel });
         prevAlto = cands[0];
+        if (lowestMel !== undefined) prevMelPitch = lowestMel;
+        if (highestBass !== undefined) prevBassPitch = highestBass;
+        prevChord = ch;
       }
       continue;
     }
 
-    const topPcs = rankedPcs.slice(0, 3);
+    const topPcs = rankedPcs.slice(0, 4);
     let bestPair: [number, number] | undefined;
     let bestPairCost = Infinity;
 
@@ -358,13 +494,35 @@ export function voiceHarmony(
             const alto = Math.max(p1, p2);
             const interval = alto - tenor;
             if (interval < 3 || interval === 13 || interval > 16) continue;
-            if (tenor < 53 && interval < 4) continue;
+            if (isLowMudClash(tenor, alto)) continue;
+
+            // Overtone spacing rule: keep Alto and Tenor within an octave (<= 12 st) when possible,
+            // and keep Alto close enough to Melody!
+            const spacingPen =
+              (interval > 12 ? 1.5 + (interval - 12) * 0.25 : 0) +
+              (lowestMel !== undefined && lowestMel - alto > 14 ? 0.65 : 0);
+
+            const contrapuntalCost =
+              motionPairCost(prevAlto, prevTenor, alto, tenor) +
+              (lowestMel !== undefined
+                ? motionPairCost(prevAlto, prevMelPitch, alto, lowestMel) +
+                  motionPairCost(prevTenor, prevMelPitch, tenor, lowestMel)
+                : 0) +
+              (highestBass !== undefined
+                ? motionPairCost(prevAlto, prevBassPitch, alto, highestBass) +
+                  motionPairCost(prevTenor, prevBassPitch, tenor, highestBass)
+                : 0) +
+              tendencyToneCost(prevAlto, alto, prevChord, ch, curKey) +
+              tendencyToneCost(prevTenor, tenor, prevChord, ch, curKey);
 
             const vlCost =
-              Math.abs(alto - prevAlto) * 0.30 +
-              Math.abs(tenor - prevTenor) * 0.30 +
-              (a + b) * 0.65 +
-              (interval === 6 ? 0.4 : 0);
+              Math.abs(alto - refAlto) * 0.28 +
+              Math.abs(tenor - refTenor) * 0.28 +
+              (a + b) * 0.62 +
+              (interval === 6 ? 0.3 : 0) +
+              spacingPen +
+              contrapuntalCost;
+
             if (vlCost < bestPairCost) {
               bestPairCost = vlCost;
               bestPair = [tenor, alto];
@@ -379,12 +537,18 @@ export function voiceHarmony(
       altoNotes.push({ start: t0, end: origEnd, midi: bestPair[1], vel: avgVel });
       prevTenor = bestPair[0];
       prevAlto = bestPair[1];
+      if (lowestMel !== undefined) prevMelPitch = lowestMel;
+      if (highestBass !== undefined) prevBassPitch = highestBass;
+      prevChord = ch;
     } else {
       const cands = candidatesForPcInWindow(topPcs[0], wLo, wHi, melOv, bassOv, origDur);
       if (cands.length > 0) {
-        cands.sort((a, b) => Math.abs(a - prevAlto) - Math.abs(b - prevAlto));
+        cands.sort((a, b) => Math.abs(a - refAlto) - Math.abs(b - refAlto));
         altoNotes.push({ start: t0, end: origEnd, midi: cands[0], vel: avgVel });
         prevAlto = cands[0];
+        if (lowestMel !== undefined) prevMelPitch = lowestMel;
+        if (highestBass !== undefined) prevBassPitch = highestBass;
+        prevChord = ch;
       }
     }
   }
@@ -421,18 +585,20 @@ export function voiceHarmony(
         const wHi = Math.min(pHi, innerHi, melOv.length > 0 ? Math.min(...melOv.map((m) => m.midi)) - 3 : 76);
         if (wHi < wLo) continue;
         const guidePcs = orderedHarmonyPitchClasses(ch).filter((pc) => pc !== ch.root);
+        const refA = prevAlto ?? 64;
+        const refT = prevTenor ?? 57;
         if (guidePcs.length >= 1) {
           const c1 = candidatesForPcInWindow(guidePcs[0], wLo, wHi, melOv, bassOv, ch.end - ch.start);
           if (c1.length > 0) {
-            c1.sort((a, b) => Math.abs(a - prevAlto) - Math.abs(b - prevAlto));
+            c1.sort((a, b) => Math.abs(a - refA) - Math.abs(b - refA));
             altoNotes.push({ start: ch.start, end: ch.end - 0.015, midi: c1[0], vel: 0.52 });
             prevAlto = c1[0];
           }
         }
         if (guidePcs.length >= 2) {
-          const c2 = candidatesForPcInWindow(guidePcs[1], wLo, Math.min(wHi, prevAlto - 3), melOv, bassOv, ch.end - ch.start);
+          const c2 = candidatesForPcInWindow(guidePcs[1], wLo, Math.min(wHi, (prevAlto ?? 64) - 3), melOv, bassOv, ch.end - ch.start);
           if (c2.length > 0) {
-            c2.sort((a, b) => Math.abs(a - prevTenor) - Math.abs(b - prevTenor));
+            c2.sort((a, b) => Math.abs(a - refT) - Math.abs(b - refT));
             tenorNotes.push({ start: ch.start, end: ch.end - 0.015, midi: c2[0], vel: 0.48 });
             prevTenor = c2[0];
           }

@@ -27,6 +27,8 @@ const USAGE = `Usage: node dist/cli.js song.mid out_dir [options]
   --arp-notes 3             chord tones used in one arpeggio
   --no-drums                leave the drums out
   --mix 15,12,9,7           loudness 1-15 of melody, bass, counter-lines, chords (the melody should be loudest)
+  --shapes                  write hardware note-envelope shapes (~a accent, ~p pluck, ~s sustain; needs updated firmware)
+  --vibrato                 enable delayed vibrato (~v) on long melody notes (implies --shapes)
   --quantize N              snap note starts to a 1/N note grid (for example 16); off by default
   --response file.json      loudness of each note on your buzzers, from the sweep test: {"notes": {"60": 1, "61": 0.8, ...}}
   --settings file.json      options for this song (also read automatically from <song>.chip.json)
@@ -85,6 +87,9 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--arp-step-ms') cli.arpStepMs = num();
   else if (a === '--arp-notes') cli.arpMaxNotes = num();
   else if (a === '--no-drums') cli.drums = false;
+  else if (a === '--shapes') cli.shapes = true;
+  else if (a === '--no-shapes') cli.shapes = false;
+  else if (a === '--vibrato') { cli.vibrato = true; cli.shapes = true; }
   else if (a === '--mix') {
     const m = (args[++i] ?? usage()).split(',').map(Number);
     if (m.length !== 4 || m.some((x) => !Number.isInteger(x) || x < 1 || x > 15)) fail('--mix needs four whole numbers from 1 to 15, for example 15,12,9,7');
@@ -182,20 +187,62 @@ opt.metric = (sec: number) => {
   opt.beatTimes = beats;
 }
 
+// Extract explicit MIDI key signature meta-events if present
+const KEY_NAME_MAP: Record<string, number> = {
+  C: 0, 'B#': 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, Fb: 4,
+  F: 5, 'E#': 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11, Cb: 11,
+};
+if (midi.header.keySignatures && midi.header.keySignatures.length > 0) {
+  opt.keySignatures = midi.header.keySignatures
+    .filter((ks) => KEY_NAME_MAP[ks.key] !== undefined)
+    .map((ks) => ({
+      time: midi.header.ticksToSeconds(ks.ticks),
+      tonic: KEY_NAME_MAP[ks.key],
+      mode: ks.scale === 'minor' ? ('minor' as const) : ('major' as const),
+    }));
+}
+
 const grid = opt.quantize ? (ppq * 4) / opt.quantize : 0;
-const tracks: InTrack[] = midi.tracks.map((t) => ({
-  channel: t.channel,
-  name: t.name,
-  instrument: t.instrument.name,
-  percussion: t.instrument.percussion,
-  program: t.instrument.number,
-  notes: t.notes.map((n) => ({
-    midi: n.midi,
-    time: grid ? midi.header.ticksToSeconds(Math.round(n.ticks / grid) * grid) : n.time,
-    duration: n.duration,
-    velocity: Math.round(n.velocity * 127),
-  })),
-}));
+const tracks: InTrack[] = midi.tracks.map((t) => {
+  // Reconstruct MIDI CC64 sustain-pedal hold spans
+  const cc64 = t.controlChanges?.[64] ?? [];
+  const pedals: Array<{ start: number; end: number }> = [];
+  let pedStart: number | null = null;
+  for (const ev of cc64) {
+    if (ev.value >= 0.5 && pedStart === null) {
+      pedStart = ev.time;
+    } else if (ev.value < 0.5 && pedStart !== null) {
+      if (ev.time > pedStart + 0.02) pedals.push({ start: pedStart, end: ev.time });
+      pedStart = null;
+    }
+  }
+  if (pedStart !== null && midi.duration > pedStart + 0.02) {
+    pedals.push({ start: pedStart, end: midi.duration });
+  }
+
+  // Reconstruct MIDI CC7 (Channel Volume) * CC11 (Expression) average channel gain
+  const cc7 = t.controlChanges?.[7] ?? [];
+  const cc11 = t.controlChanges?.[11] ?? [];
+  const avgCc = (arr: Array<{ value: number }>) =>
+    arr.length > 0 ? arr.reduce((s, x) => s + x.value, 0) / arr.length : 1.0;
+  const channelGain = Math.max(0.15, Math.min(1.0, avgCc(cc7) * avgCc(cc11)));
+
+  return {
+    channel: t.channel,
+    name: t.name,
+    instrument: t.instrument.name,
+    percussion: t.instrument.percussion,
+    program: t.instrument.number,
+    channelGain,
+    pedals: pedals.length > 0 ? pedals : undefined,
+    notes: t.notes.map((n) => ({
+      midi: n.midi,
+      time: grid ? midi.header.ticksToSeconds(Math.round(n.ticks / grid) * grid) : n.time,
+      duration: n.duration,
+      velocity: Math.max(1, Math.round(n.velocity * 127 * channelGain)),
+    })),
+  };
+});
 
 const result = arrange(tracks, opt);
 for (const w of result.report.warnings) console.error('Warning: ' + w);

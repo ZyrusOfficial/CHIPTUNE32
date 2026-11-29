@@ -252,8 +252,7 @@ function extractUpperVoices(upper: Slice[]): { melody: Note[]; inner: Note[] } {
   const p75 = percentile(pitches, 0.75);
   const medVel = percentile(allNotes.map((n) => n.vel).sort((a, b) => a - b), 0.5);
 
-  // Detect isolated high decorative bell / ostinato notes (e.g. C7 vel 40 once a bar above an E5..G5 tune):
-  // High threshold (>= max(86, p75 + 10)), sparse appearance, <= 2 unique pitches, separated by >= 10 st from main body.
+  // 1a. Global high decorative bell / ostinato detector
   const bellCut = Math.max(86, p75 + 10);
   const highNotes = allNotes.filter((n) => n.midi >= bellCut);
   const belowNotes = allNotes.filter((n) => n.midi < bellCut);
@@ -265,6 +264,30 @@ function extractUpperVoices(upper: Slice[]): { melody: Note[]; inner: Note[] } {
     const minHigh = Math.min(...highNotes.map((n) => n.midi));
     if (uniqueHigh <= 2 && minHigh - belowP90 >= 10 && (highNotes.length <= upper.length * 0.4 || highAvgVel < medVel * 0.85)) {
       isHighBellZone = true;
+    }
+  }
+
+  // 1b. Windowed (4s sliding) high-pedal / static chime detector over an active moving inner RH melody:
+  // Catches 2-4 bar passages (e.g. Dawn And Fireflies, Senbonsakura) where a high >= C6 (84) note repeats
+  // <= 2 pitches monotonously while >= 4 distinct melody pitches move underneath in 55..81!
+  const localHighPedal = new Set<Note>();
+  if (upper.length >= 6) {
+    const tStartAll = upper[0].time;
+    const tEndAll = upper[upper.length - 1].time;
+    for (let wt = tStartAll; wt < tEndAll; wt += 2.0) {
+      const wEnd = wt + 4.0;
+      const wNotes = allNotes.filter((n) => n.start >= wt && n.start < wEnd);
+      const wHigh = wNotes.filter((n) => n.midi >= 84);
+      const wMid = wNotes.filter((n) => n.midi >= 55 && n.midi <= 81);
+      if (wHigh.length >= 3 && wMid.length >= 5) {
+        const uniqH = new Set(wHigh.map((n) => n.midi)).size;
+        const uniqM = new Set(wMid.map((n) => n.midi)).size;
+        const minH = Math.min(...wHigh.map((n) => n.midi));
+        const maxM = Math.max(...wMid.map((n) => n.midi));
+        if (uniqH <= 2 && uniqM >= 4 && minH - maxM >= 5) {
+          for (const hn of wHigh) localHighPedal.add(hn);
+        }
+      }
     }
   }
 
@@ -315,10 +338,10 @@ function extractUpperVoices(upper: Slice[]): { melody: Note[]; inner: Note[] } {
 
   for (let i = 0; i < M; i++) {
     const row = cands[i];
-    // Find highest non-bell note index in this slice
+    // Find highest non-bell / non-static-pedal note index in this slice
     let skyIdx = row.length - 1;
-    if (isHighBellZone) {
-      while (skyIdx > 0 && row[skyIdx].midi >= bellCut) skyIdx--;
+    while (skyIdx > 0 && ((isHighBellZone && row[skyIdx].midi >= bellCut) || localHighPedal.has(row[skyIdx]))) {
+      skyIdx--;
     }
     const skyMidi = row[skyIdx].midi;
 
@@ -326,6 +349,7 @@ function extractUpperVoices(upper: Slice[]): { melody: Note[]; inner: Note[] } {
       const n = row[j];
       const dur = Math.min(1.2, n.end - n.start);
       const isBell = isHighBellZone && n.midi >= bellCut;
+      const isLocalPedal = localHighPedal.has(n);
       const twin = octaveTwin.get(n);
       const isLowerOctaveOfTop = twin !== undefined && twin.midi === skyMidi && n.midi === skyMidi - 12;
 
@@ -339,6 +363,7 @@ function extractUpperVoices(upper: Slice[]): { melody: Note[]; inner: Note[] } {
         emit -= 0.25 * ((skyMidi - 88) / 4);
       }
       if (isBell) emit -= 7.0;
+      else if (isLocalPedal && row.length >= 2) emit -= 4.5;
 
       if (i === 0) {
         dp[0][j] = emit;
@@ -409,12 +434,12 @@ function extractUpperVoices(upper: Slice[]): { melody: Note[]; inner: Note[] } {
 function extractLowerVoices(lower: Slice[], grid: BeatGrid): { bass: Note[]; inner: Note[] } {
   if (lower.length === 0) return { bass: [], inner: [] };
 
-  // Check if Left Hand is purely monophonic narrow accompaniment (e.g. classic Alberti C3-G3-E3-G3):
+  // Check if Left Hand is purely monophonic narrow accompaniment (e.g. classic triad Alberti C3-G3-E3-G3, span <= 8 st):
   const multiSliceCount = lower.filter((sl) => sl.notes.length >= 2).length;
   const lhPitches = lower.flatMap((sl) => sl.notes.map((n) => n.midi)).sort((a, b) => a - b);
   const lhP10 = percentile(lhPitches, 0.1);
   const lhP90 = percentile(lhPitches, 0.9);
-  const isPureMonophonicNarrow = multiSliceCount <= lower.length * 0.08 && lhP90 - lhP10 <= 13;
+  const isPureMonophonicNarrow = multiSliceCount <= lower.length * 0.08 && lhP90 - lhP10 <= 8;
 
   if (isPureMonophonicNarrow) {
     const rawBass = lower.map((sl) => sl.notes[0]);
@@ -465,6 +490,44 @@ function extractLowerVoices(lower: Slice[], grid: BeatGrid): { bass: Note[]; inn
 
     if (isOffbeatChordStab) {
       for (const n of nonOctaveNotes) inner.push(n);
+      continue;
+    }
+
+    // Case 3: Wide Broken-Chord Left-Hand Arpeggio Realization (e.g. C3 -> G3 -> C4 -> D3 in Matasaburo / Dawn / Hitchcock)!
+    // Measure local 2s LH span so classic narrow triad Alberti stays pure bass, while wide >= 10-semitone broken-chord
+    // piano sweeps anchor the low root on Buzzer 2 and bloom the 5th/9th/10th chord tones onto Buzzers 3 & 4!
+    let localMin = lowest.midi;
+    let localMax = lowest.midi;
+    for (let k = Math.max(0, lower.indexOf(sl) - 6); k < Math.min(lower.length, lower.indexOf(sl) + 7); k++) {
+      if (Math.abs(lower[k].time - sl.time) <= 1.6) {
+        for (const ln of lower[k].notes) {
+          if (ln.midi < localMin) localMin = ln.midi;
+          if (ln.midi > localMax) localMax = ln.midi;
+        }
+      }
+    }
+    const isBrokenChordUpperBloom =
+      localMax - localMin >= 10 &&
+      nonOctaveNotes.length === 1 &&
+      sinceRoot <= 1.25 &&
+      recentLowRootMidi <= 53 &&
+      mw < 0.78 &&
+      jumpFromRoot >= 7 &&
+      lowest.midi >= 43 &&
+      (((lowest.midi - recentLowRootMidi) % 12) + 12) % 12 !== 0;
+
+    if (isBrokenChordUpperBloom) {
+      const bar = grid.bars[grid.barIndexAt(sl.time)];
+      const halfBarSec = Math.max(0.4, (bar.beats >= 4 ? 2 : bar.beats) * bar.beatSec);
+      const relHalf = Math.floor(Math.max(0, sl.time - bar.start) / halfBarSec);
+      const pedalEnd = Math.min(bar.end, bar.start + (relHalf + 1) * halfBarSec) - 0.012;
+      if (activeBass && activeBass.midi === recentLowRootMidi) {
+        activeBass.end = Math.max(activeBass.end, Math.min(pedalEnd, lowest.end));
+      }
+      inner.push({
+        ...lowest,
+        end: Math.max(lowest.end, Math.min(pedalEnd, lowest.start + 0.65)),
+      });
       continue;
     }
 

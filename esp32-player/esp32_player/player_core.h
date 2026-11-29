@@ -102,11 +102,16 @@ class Player {
     cur_.voice = 0;
     cur_.value = 0;
     cur_.vel = 0;
+    cur_.shape = SHAPE_SUSTAIN;
     for (int v = 0; v < 4; v++) {
       level_[v] = 0;
       held_[v] = false;
+      noteFresh_[v] = false;
       note_[v] = 0;
       vel_[v] = 0;
+      curNoteVel_[v] = 0;
+      shape_[v] = SHAPE_SUSTAIN;
+      noteAge_[v] = 0;
     }
   }
 
@@ -121,7 +126,12 @@ class Player {
     paused_ = false;
     pauseReq_ = false;
     clearLevels();
-    for (int v = 0; v < 4; v++) held_[v] = false;
+    for (int v = 0; v < 4; v++) {
+      held_[v] = false;
+      noteFresh_[v] = false;
+      shape_[v] = SHAPE_SUSTAIN;
+      noteAge_[v] = 0;
+    }
     rng_ = 2463534242u;
     silenceAll();
     __sync_synchronize();
@@ -180,6 +190,7 @@ class Player {
     }
     ++now_;
     tickDrum();
+    tickNotes();
     tickLevels();
   }
 
@@ -199,8 +210,54 @@ class Player {
   void resumeNotes() {
     for (uint8_t v = 0; v < 4; v++) {
       if (held_[v]) {
-        out_->tone(v, hz_[note_[v] & 127], scaled(baseDuty(v), vel_[v]));
-        level_[v] = (uint8_t)(128 + vel_[v] * 8);
+        out_->tone(v, shapedHz(note_[v], shape_[v], noteAge_[v]), scaled(baseDuty(v), curNoteVel_[v]));
+        level_[v] = (uint8_t)(128 + curNoteVel_[v] * 8);
+      }
+    }
+  }
+
+  static uint8_t shapedVel(uint8_t baseVel, uint8_t shape, uint32_t ageMs) {
+    if (shape == SHAPE_ACCENT) {
+      return ageMs < 32u ? (uint8_t)(baseVel + 2u > 15u ? 15u : baseVel + 2u) : baseVel;
+    }
+    if (shape == SHAPE_PLUCK) {
+      if (ageMs < 48u) return baseVel;
+      if (ageMs < 160u) return baseVel > 3u ? (uint8_t)(baseVel - 2u) : (baseVel > 1u ? 1u : baseVel);
+      if (ageMs < 352u) return baseVel > 5u ? (uint8_t)(baseVel - 4u) : (baseVel > 1u ? 1u : baseVel);
+      return baseVel > 7u ? (uint8_t)(baseVel - 6u) : (baseVel > 1u ? 1u : baseVel);
+    }
+    return baseVel;
+  }
+
+  uint32_t shapedHz(uint8_t note, uint8_t shape, uint32_t ageMs) const {
+    uint32_t base = hz_[note & 127];
+    if (shape == SHAPE_VIBRATO && ageMs >= 192u) {
+      static const int8_t kVibPermil[8] = {3, 6, 8, 4, -3, -6, -8, -4};
+      uint32_t phase = ((ageMs - 192u) >> 4) & 7u;
+      return (uint32_t)((int32_t)base + ((int32_t)base * (int32_t)kVibPermil[phase]) / 1000);
+    }
+    return base;
+  }
+
+  void tickNotes() {
+    for (uint8_t v = 0; v < 4; v++) {
+      if (!held_[v] || shape_[v] == SHAPE_SUSTAIN) continue;
+      if (drumActive_ && drumVoice_ == v) continue;
+      if (noteFresh_[v]) {
+        noteFresh_[v] = false;
+        continue;
+      }
+      ++noteAge_[v];
+      uint32_t age = noteAge_[v];
+      if (shape_[v] == SHAPE_ACCENT || shape_[v] == SHAPE_PLUCK) {
+        uint8_t nv = shapedVel(vel_[v], shape_[v], age);
+        if (nv != curNoteVel_[v]) {
+          curNoteVel_[v] = nv;
+          out_->tone(v, hz_[note_[v] & 127], scaled(baseDuty(v), nv));
+          level_[v] = (uint8_t)(128 + nv * 8);
+        }
+      } else if (shape_[v] == SHAPE_VIBRATO && age >= 192u && (age & 15u) == 0u) {
+        out_->tone(v, shapedHz(note_[v], SHAPE_VIBRATO, age), scaled(baseDuty(v), curNoteVel_[v]));
       }
     }
   }
@@ -221,11 +278,17 @@ class Player {
       case EV_ON:
         if (e.voice < 4) {
           if (drumActive_ && drumVoice_ == e.voice) drumActive_ = false;  // a note takes the buzzer back from a drum
-          out_->tone(e.voice, hz_[e.value & 127], scaled(baseDuty(e.voice), e.vel));
+          uint8_t sh = e.shape > (uint8_t)SHAPE_VIBRATO ? (uint8_t)SHAPE_SUSTAIN : e.shape;
+          uint8_t v0 = shapedVel(e.vel, sh, 0);
+          out_->tone(e.voice, shapedHz(e.value, sh, 0), scaled(baseDuty(e.voice), v0));
           held_[e.voice] = true;
+          noteFresh_[e.voice] = true;
           note_[e.voice] = e.value;
           vel_[e.voice] = e.vel;
-          level_[e.voice] = (uint8_t)(128 + e.vel * 8);
+          curNoteVel_[e.voice] = v0;
+          shape_[e.voice] = sh;
+          noteAge_[e.voice] = 0;
+          level_[e.voice] = (uint8_t)(128 + v0 * 8);
         }
         break;
       case EV_OFF:
@@ -314,8 +377,12 @@ class Player {
   uint32_t hz_[128];
   uint8_t level_[4];
   bool held_[4];
+  bool noteFresh_[4];
   uint8_t note_[4];
   uint8_t vel_[4];
+  uint8_t curNoteVel_[4];
+  uint8_t shape_[4];
+  uint32_t noteAge_[4];
 };
 
 }  // namespace ct

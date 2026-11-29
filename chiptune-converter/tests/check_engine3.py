@@ -201,6 +201,113 @@ if midi_corpus.is_dir():
     cat_text = (corpus_out / "catalog.txt").read_text(encoding="utf-8")
     check(all(ord(ch) < 128 for ch in cat_text), "7: non-ASCII characters leaked into catalog.txt OLED titles")
 
+def write_midi(path, tracks_spec, bpm=120):
+    raw_tracks = []
+    for idx, (tname, notes_list, prog) in enumerate(tracks_spec):
+        evs = []
+        for st, dur, mp, vel, ch in notes_list:
+            evs.append((st, "on", ch, mp, vel))
+            evs.append((st + dur, "off", ch, mp, 0))
+        raw_tracks.append(mf.track_bytes(evs, tempo_bpm=(bpm if idx == 0 else None), name=tname, program=prog))
+    mf.write(path, 1, raw_tracks)
+
+
+# ---- 8. Homorhythmic Harmony-Twin Rejection & Solo Guitar Intro Relay ----
+t0_vocal = []
+t1_twin = []
+t2_guitar_intro = []
+t3_bass = []
+# 0..4s (ticks 0..3840): Solo low guitar intro riff (midi 48..53) over bass; vocal silent
+intro_riff = [48, 50, 52, 53, 52, 50, 48, 50] * 2
+for i, mp in enumerate(intro_riff):
+    t2_guitar_intro.append((i * 240, 210, mp, 85, 2))
+for b in range(16):
+    t3_bass.append((b * 480, 420, 36 if b % 2 == 0 else 41, 90, 3))
+# 4..8s (ticks 3840..7680): Loud vocal lead (#0, vel=110) + quiet 3rd-below harmony twin (#1, vel=38)
+vocal_mel = [67, 69, 71, 72, 71, 69, 67, 64] * 2
+for i, mp in enumerate(vocal_mel):
+    st = 3840 + i * 240
+    t0_vocal.append((st, 220, mp, 110, 0))
+    t1_twin.append((st, 180, mp - 3, 38, 1))
+write_midi(tmp / "twin_intro.mid", [
+    ("Synthesizer", t0_vocal, 90),
+    ("8-Bit Square", t1_twin, 80),
+    ("Distortion Guitar", t2_guitar_intro, 30),
+    ("Bass Guitar", t3_bass, 33),
+], bpm=120)
+j8 = convert(tmp / "twin_intro.mid", tmp / "o8", "--buzzers", "4")
+lead_tr_name = next(t["name"] for t in res_tr) if False else None
+check(j8["report"]["melody"]["track"] == 0, f"8: harmony twin stole lead from #0: {j8['report']['melody']}")
+check(len(j8["report"]["melody"]["relayTracks"]) >= 1 and j8["report"]["melody"]["kept"] == 32,
+      f"8: solo guitar intro not relayed (expected 32 total lead notes): {j8['report']['melody']}")
+check(j8["report"]["melody"]["windowCoveragePct"] >= 95, f"8: expected full coverage, got {j8['report']['melody']['windowCoveragePct']}%")
+
+# ---- 9. Konzertmeister Foreground Solo Takeover (Overlapping Piano Handoff) ----
+# 0..8s: Track 0 sings dense melody; 8..16s: Track 0 drops to sparse whole-note chords while Track 1 plays dense solo!
+p0 = []
+p1 = []
+pb = []
+for i in range(32):
+    p0.append((i * 240, 210, 64 + (i % 5) * 2, 95, 0))
+for bar in range(4):
+    st = 7680 + bar * 1920
+    p0.append((st, 1600, 60, 70, 0))
+solo_contour = [72, 74, 76, 77, 79, 77, 76, 74, 72, 76, 79, 81, 79, 77, 76, 74,
+                72, 71, 69, 71, 72, 74, 76, 79, 77, 76, 74, 72, 71, 74, 72, 72]
+for i, mp in enumerate(solo_contour):
+    st = 7680 + i * (240 if i % 4 != 3 else 240)
+    p1.append((7680 + i * 240, 210 if i % 7 != 6 else 420, mp, 100, 1))
+for b in range(32):
+    pb.append((b * 480, 420, 45, 90, 2))
+write_midi(tmp / "takeover.mid", [("Elec Piano", p0, 4), ("Grand Piano", p1, 0), ("Bass", pb, 33)], bpm=120)
+j9 = convert(tmp / "takeover.mid", tmp / "o9", "--buzzers", "4")
+check(len(j9["report"]["melody"]["relayTracks"]) >= 1 and j9["report"]["melody"]["kept"] >= 60,
+      f"9: overlapping two-piano handoff missed notes: {j9['report']['melody']}")
+b1_late = [n for n in j9["voices"][0]["notes"] if n[0] >= 8000]
+check(len(b1_late) >= 20, f"9: expected dense solo notes on B1 after 8s, got {len(b1_late)}")
+
+# ---- 10. Key Modulation Tracking & Wide Broken-Chord LH Bloom ----
+mod_notes = []
+# Bars 0..7 (0..16s, ticks 0..15360): D minor (D2-A2-F3-A3 wide broken LH + D5-F5-A5-G5-F5-E5-D5 melody)
+dm_mel = [74, 77, 81, 79, 77, 76, 74, 76]
+dm_lh = [38, 45, 53, 45]
+for bar in range(8):
+    base = bar * 1920
+    for s, mp in enumerate(dm_mel):
+        mod_notes.append((base + s * 240, 220, mp, 95, 0))
+    for s, lp in enumerate(dm_lh * 2):
+        mod_notes.append((base + s * 240, 220, lp, 80, 0))
+# Bars 8..15 (16..32s, ticks 15360..30720): E minor (+2 semitones!)
+for bar in range(8):
+    base = 15360 + bar * 1920
+    for s, mp in enumerate(dm_mel):
+        mod_notes.append((base + s * 240, 220, mp + 2, 95, 0))
+    for s, lp in enumerate(dm_lh * 2):
+        mod_notes.append((base + s * 240, 220, lp + 2, 80, 0))
+write_midi(tmp / "mod_bloom.mid", [("Piano", mod_notes, 0)], bpm=120)
+j10 = convert(tmp / "mod_bloom.mid", tmp / "o10", "--buzzers", "4")
+check("->" in j10["report"]["key"], f"10: expected modulation arrow in key summary, got {j10['report']['key']!r}")
+check(j10["report"]["inner"]["keptAsNotes"] >= 8, f"10: expected broken-chord LH upper tones to bloom onto B3/B4, got {j10['report']['inner']}")
+
+# ---- 11. Hardware Note Shapes (--shapes --vibrato) End-to-End + Firmware C++ Trace ----
+shape_notes = [
+    (0, 1200, 72, 105, 0),    # long lead note -> ~v vibrato
+    (1440, 360, 74, 100, 0),  # downbeat quarter -> ~a accent
+    (0, 1200, 48, 95, 1),     # sustained bass -> ~p pluck
+    (0, 1200, 64, 85, 2),     # sustained inner chord -> ~p pluck
+]
+write_midi(tmp / "shapes.mid", [("Lead", [shape_notes[0], shape_notes[1]], 80), ("Bass", [shape_notes[2]], 33), ("Pad", [shape_notes[3]], 0)], bpm=120)
+o11 = tmp / "o11"
+subprocess.run(["node", str(root / "dist" / "cli.js"), str(tmp / "shapes.mid"), str(o11), "--buzzers", "4", "--shapes", "--vibrato", "--json", "--bin", "--quiet"], check=True)
+ct11 = (o11 / "shapes.ct").read_text(encoding="utf-8")
+check("~v" in ct11 and "~a" in ct11 and "~p" in ct11, f"11: expected ~v, ~a, ~p shapes in .ct, got:\n{ct11}")
+vr11 = subprocess.run([sys.executable, str(root / "tools" / "verify.py"), str(o11 / "shapes.ct"), str(o11 / "shapes.json")], capture_output=True, text=True)
+check(vr11.returncode == 0, f"11: verify.py failed on shaped .ct: {vr11.stdout}\n{vr11.stderr}")
+fw_chk = root.parent / "esp32-player" / "tests" / "check_firmware.py"
+if fw_chk.is_file():
+    fwr = subprocess.run([sys.executable, str(fw_chk), str(o11)], capture_output=True, text=True)
+    check(fwr.returncode == 0, f"11: C++ firmware trace check failed on shaped .ct: {fwr.stdout}\n{fwr.stderr}")
+
 shutil.rmtree(tmp, ignore_errors=True)
 for f in fails:
     print("  FAIL:", f)

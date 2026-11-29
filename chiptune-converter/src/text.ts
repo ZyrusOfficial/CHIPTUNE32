@@ -37,9 +37,10 @@ const NOTE_ON = ['A', 'B', 'C', 'F'];
 const NOTE_OFF = ['a', 'b', 'c', 'f'];
 const DRUM_CODE = ['G', 'H', 'I', 'D'];
 
-// True when the song needs the 4-buzzer firmware (uses F f G H I).
+// True when the song needs the 4-buzzer firmware (uses F f G H I or ~shape suffixes).
 export function needsFourBuzzerFirmware(text: string): boolean {
-  return /^\d*[FfGHI]/m.test(text.split('\n').slice(1).join('\n'));
+  const body = text.split('\n').slice(1).join('\n');
+  return /^\d*[FfGHI]/m.test(body) || /~[sapv]/.test(body);
 }
 
 // Limits of the ESP32 player. Keep these equal to the firmware (config.h MAX_SONGS, buzzer_output.h kMinHz/kMaxHz).
@@ -120,6 +121,7 @@ export function encodeText(events: Ev[], songLengthSec: number, title: string): 
   const lastT = events.length ? events[events.length - 1].t : 0;
   const lengthMs = Math.max(Math.round(songLengthSec * 1000), lastT);
   const lastVel = [DEFAULT_VEL, DEFAULT_VEL, DEFAULT_VEL, DEFAULT_VEL];
+  const lastShape = ['s', 's', 's', 's'];
   const lines: string[] = [];
   let prev = 0;
   const delta = (t: number) => {
@@ -132,9 +134,15 @@ export function encodeText(events: Ev[], songLengthSec: number, title: string): 
     lastVel[voice] = vel;
     return '.' + vel.toString(16);
   };
+  const shapeSuffix = (voice: number, shape?: string) => {
+    if (!shape) return '';
+    if (shape === lastShape[voice]) return '';
+    lastShape[voice] = shape;
+    return '~' + shape;
+  };
   for (const e of events) {
     if (e.type === TYPE.ON) {
-      lines.push(`${delta(e.t)}${NOTE_ON[e.voice]}${e.value}${velSuffix(e.voice, e.vel)}`);
+      lines.push(`${delta(e.t)}${NOTE_ON[e.voice]}${e.value}${velSuffix(e.voice, e.vel)}${shapeSuffix(e.voice, e.shape)}`);
     } else if (e.type === TYPE.OFF) {
       lines.push(`${delta(e.t)}${NOTE_OFF[e.voice]}`);
     } else if (e.type === TYPE.DRUM) {

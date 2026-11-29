@@ -12,11 +12,12 @@ export function arrangeBass(
   chords: ChordSpan[],
   grid: BeatGrid,
   opts: Options,
-): { notes: Note[]; thinned: number } {
-  if (!opts.chords || notes.length <= 2) return { notes, thinned: 0 };
+): { notes: Note[]; thinned: number; bloomedInner: Note[] } {
+  if (!opts.chords || notes.length <= 2) return { notes, thinned: 0, bloomedInner: [] };
   const s = [...notes].sort((a, b) => a.start - b.start);
 
   const out: Note[] = [];
+  const bloomedInner: Note[] = [];
   let thinned = 0;
   let wStart = 0;
 
@@ -82,11 +83,35 @@ export function arrangeBass(
 
       const nextBeatStart = j < slice.length ? slice[j].start : Math.max(pick.end, bEnd);
       const targetDur = Math.max(pick.end - pick.start, (nextBeatStart - group[0].start) * avgGate);
+      const noteEnd = Math.min(nextBeatStart - 0.010, group[0].start + targetDur);
       out.push({
         ...pick,
         start: group[0].start,
-        end: Math.min(nextBeatStart - 0.010, group[0].start + targetDur),
+        end: noteEnd,
       });
+
+      // Harvest distinct non-root chord tones from thinned broken-bass figures so Buzzers 3 & 4 can voice them!
+      const pickPc = ((pick.midi % 12) + 12) % 12;
+      const seenHarmPcs = new Set<number>([pickPc]);
+      for (const g of group) {
+        if (g === pick) continue;
+        const gPc = ((g.midi % 12) + 12) % 12;
+        if (seenHarmPcs.has(gPc)) continue;
+        seenHarmPcs.add(gPc);
+        let hMidi = g.midi;
+        while (hMidi < 52) hMidi += 12;
+        if (hMidi <= 76 && noteEnd - group[0].start >= 0.08) {
+          bloomedInner.push({
+            start: group[0].start,
+            end: noteEnd,
+            midi: hMidi,
+            vel: g.vel * 0.85,
+            sourceTrack: g.sourceTrack,
+          });
+        }
+        if (seenHarmPcs.size >= 3) break;
+      }
+
       thinned += group.length - 1;
       idx = j;
     }
@@ -94,5 +119,5 @@ export function arrangeBass(
     wStart = wEnd;
   }
 
-  return { notes: out, thinned };
+  return { notes: out, thinned, bloomedInner };
 }

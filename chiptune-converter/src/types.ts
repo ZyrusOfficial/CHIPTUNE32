@@ -7,14 +7,29 @@ export interface InNote {
   velocity: number; // 0..127
 }
 
+export interface InPedal {
+  start: number; // seconds
+  end: number;   // seconds
+}
+
+export interface InKeySig {
+  time: number;            // seconds
+  tonic: number;           // 0..11
+  mode: 'major' | 'minor';
+}
+
 export interface InTrack {
   channel: number;
   name: string;
   instrument?: string;
   percussion?: boolean;
   program?: number; // General MIDI instrument 0..127
+  channelGain?: number; // 0..1 from MIDI CC7 * CC11
+  pedals?: InPedal[];   // MIDI CC64 damper pedal spans
   notes: InNote[];
 }
+
+export type NoteShape = 's' | 'a' | 'p' | 'v';
 
 // One scheduled sound on one buzzer, in seconds. Drum hits carry `drum` (0..5).
 export interface VNote {
@@ -25,6 +40,7 @@ export interface VNote {
   drum?: number;
   orig?: number;
   role?: Role;
+  shape?: NoteShape;
 }
 
 export type Role = 'melody' | 'bass' | 'counter' | 'inner' | 'arp' | 'drum';
@@ -32,6 +48,7 @@ export type Role = 'melody' | 'bass' | 'counter' | 'inner' | 'arp' | 'drum';
 export type SubRole =
   | 'lead'
   | 'lead_relay'
+  | 'harmony_twin'
   | 'bass'
   | 'ostinato'
   | 'counter'
@@ -101,6 +118,9 @@ export interface Options {
   arpPattern: 'up' | 'updown';
   beatTimes?: number[];
   beatsPerBar?: number;
+  keySignatures?: InKeySig[];
+  shapes?: boolean;
+  vibrato?: boolean;
   mix: [number, number, number, number]; // loudness 1-15 of melody, bass, counter-lines, chords
   response?: Record<string, number>;
   metric?: (sec: number) => number;

@@ -20,6 +20,7 @@
 //       3 CTRL     - value 0 = END of song, value 1 = NOP (only used to pass long gaps)
 
 import type { VNote } from './arrange';
+import type { NoteShape } from './types';
 
 export const TYPE = { ON: 0, OFF: 1, DRUM: 2, CTRL: 3 } as const;
 export const CTRL = { END: 0, NOP: 1 } as const;
@@ -31,6 +32,7 @@ export interface Ev {
   type: number;
   value: number;
   vel: number; // 0-15
+  shape?: NoteShape;
 }
 
 const vel4 = (v: number) => Math.max(1, Math.min(15, Math.round((v / 127) * 15)));
@@ -45,7 +47,7 @@ export function buildEvents(voices: VNote[][]): Ev[] {
         evs.push({ t: s, voice, type: TYPE.DRUM, value: n.drum, vel: vel4(n.vel) });
         continue;
       }
-      evs.push({ t: s, voice, type: TYPE.ON, value: n.midi, vel: vel4(n.vel) });
+      evs.push({ t: s, voice, type: TYPE.ON, value: n.midi, vel: vel4(n.vel), ...(n.shape ? { shape: n.shape } : {}) });
       const e = Math.max(Math.round(n.end * 1000), s + 1);
       const next = notes[i + 1];
       // no OFF needed when the next note on this voice begins right at the end

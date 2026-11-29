@@ -15,11 +15,15 @@ export interface ChordQuality {
 export const CHORD_QUALITIES: ChordQuality[] = [
   { suffix: '',     intervals: [0, 4, 7],     penalty: 0.00 }, // Major triad
   { suffix: 'm',    intervals: [0, 3, 7],     penalty: 0.00 }, // Minor triad
-  { suffix: '7',    intervals: [0, 4, 7, 10], penalty: 0.14 }, // Dominant 7th (requires real b7 evidence)
+  { suffix: '7',    intervals: [0, 4, 7, 10], penalty: 0.14 }, // Dominant 7th
   { suffix: 'm7',   intervals: [0, 3, 7, 10], penalty: 0.15 }, // Minor 7th
   { suffix: 'maj7', intervals: [0, 4, 7, 11], penalty: 0.16 }, // Major 7th
   { suffix: 'sus4', intervals: [0, 5, 7],     penalty: 0.13 }, // Suspended 4th
-  { suffix: 'dim',  intervals: [0, 3, 6],     penalty: 0.20 }, // Diminished triad
+  { suffix: 'sus2', intervals: [0, 2, 7],     penalty: 0.14 }, // Suspended 2nd
+  { suffix: 'dim',  intervals: [0, 3, 6],     penalty: 0.19 }, // Diminished triad
+  { suffix: 'm7b5', intervals: [0, 3, 6, 10], penalty: 0.19 }, // Half-diminished 7th (iiø7)
+  { suffix: 'dim7', intervals: [0, 3, 6, 9],  penalty: 0.21 }, // Fully diminished 7th (vii°7)
+  { suffix: 'aug',  intervals: [0, 4, 8],     penalty: 0.21 }, // Augmented triad (III+)
 ];
 
 export interface ChordSpan {
@@ -51,9 +55,9 @@ export function chordPitchClasses(c: ChordSpan): number[] {
 // Guide-tone priority order for voicing: 3rd first, then 7th (if 7th chord), then 5th, then root.
 export function orderedHarmonyPitchClasses(c: ChordSpan): number[] {
   const ivs = c.intervals;
-  const third = ivs.find((x) => x === 3 || x === 4 || x === 5);
-  const seventh = ivs.find((x) => x === 10 || x === 11);
-  const fifth = ivs.find((x) => x === 7 || x === 6);
+  const third = ivs.find((x) => x === 3 || x === 4 || x === 5 || x === 2);
+  const seventh = ivs.find((x) => x === 10 || x === 11 || x === 9);
+  const fifth = ivs.find((x) => x === 6 || x === 8 || x === 7);
   const out: number[] = [];
   if (third !== undefined) out.push((c.root + third) % 12);
   if (seventh !== undefined) out.push((c.root + seventh) % 12);
@@ -143,8 +147,9 @@ export function detectChords(
           const wgt = pcWeight[(root + iv) % 12] / norm;
           inChord += wgt;
           // 7th chords must actually have audible 7th pitch-class presence in the score!
-          if ((iv === 10 || iv === 11) && wgt < 0.11) missingTonePen += 0.30;
-          if ((iv === 3 || iv === 4 || iv === 5) && wgt < 0.04) missingTonePen += 0.06;
+          if ((iv === 9 || iv === 10 || iv === 11) && wgt < 0.11) missingTonePen += 0.30;
+          if ((iv === 2 || iv === 3 || iv === 4 || iv === 5) && wgt < 0.04) missingTonePen += 0.06;
+          if ((iv === 6 || iv === 8) && wgt < 0.08) missingTonePen += 0.22;
         }
         const bassRootMatch = totalBass > 0 ? (bassPcWeight[root] / bNorm) * 0.48 : 0;
         const downbeatRoot = firstBassPc === root ? 0.16 : 0;
@@ -176,10 +181,24 @@ export function detectChords(
           trans = emptyWin[w] ? 0.45 : isBarStart ? 0.12 : 0.24; // chords prefer changing on bar lines over mid-bar
         } else {
           const rPrev = Math.floor(p / CHORD_QUALITIES.length);
+          const qPrev = CHORD_QUALITIES[p % CHORD_QUALITIES.length].suffix;
           const rootStep = (rCur - rPrev + 12) % 12;
-          if (rootStep === 5 || rootStep === 7) trans = 0.05; // V -> I or I -> V / IV
-          else if (rootStep === 2 || rootStep === 9 || rootStep === 10) trans = 0.02; // IV -> V, I -> vi
-          else trans = -0.04;
+          if (rootStep === 5) {
+            // Descending 5th / ascending 4th (V/V7 -> I/i, ii/iiø7 -> V, secondary dominants V/x -> x!)
+            trans = qPrev === '7' ? 0.11 : qPrev === '' || qPrev === 'm7' || qPrev === 'm7b5' ? 0.08 : 0.06;
+          } else if (rootStep === 1 && (qPrev === 'dim' || qPrev === 'dim7')) {
+            // Leading-tone vii° / vii°7 resolving up by semitone!
+            trans = 0.11;
+          } else if (rootStep === 0 && qPrev === 'sus4') {
+            // 4-3 suspension resolving on the same root!
+            trans = 0.09;
+          } else if (rootStep === 7) {
+            trans = 0.05; // I -> V, IV -> I plagal
+          } else if (rootStep === 2 || rootStep === 9 || rootStep === 10) {
+            trans = 0.03; // IV -> V, I -> vi, bVII -> I
+          } else {
+            trans = -0.04;
+          }
         }
         const cand = dp[w - 1][p] + trans + emit[w][s];
         if (cand > best) {

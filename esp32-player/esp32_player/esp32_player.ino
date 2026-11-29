@@ -174,7 +174,10 @@ static void chirpError() {
 
 // ---- the 1 ms heartbeat that plays the song -----------------------------------------------------
 
-static void tickCallback(void*) { player.tick(); }
+static void tickCallback(void* arg) {
+  (void)arg;
+  player.tick();
+}
 
 static void startTick() {
   esp_timer_create_args_t args = {};

@@ -175,7 +175,7 @@ class Player {
     for (;;) {
       if (!haveCur_) {
         if (!ring_->pop(cur_)) {  // the main loop is late: wait without letting song time run on
-          ++stalls_;
+          stalls_ = stalls_ + 1;
           tickDrum();
           tickLevels();
           return;

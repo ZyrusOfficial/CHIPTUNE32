@@ -7,6 +7,20 @@
 #include "secrets.example.h"
 #endif
 
+// Accept WIFI_PASS as an alias for WIFI_PASSWORD in secrets.h
+#if !defined(WIFI_PASSWORD) && defined(WIFI_PASS)
+#define WIFI_PASSWORD WIFI_PASS
+#endif
+#ifndef WIFI_SSID
+#error "secrets.h is missing WIFI_SSID (add: #define WIFI_SSID \"YourWiFiName\")"
+#endif
+#ifndef WIFI_PASSWORD
+#error "secrets.h is missing WIFI_PASSWORD (add: #define WIFI_PASSWORD \"YourWiFiPassword\")"
+#endif
+#ifndef BASE_URL
+#error "secrets.h is missing BASE_URL (add: #define BASE_URL \"https://your-site.pages.dev/\")"
+#endif
+
 // ---- buzzers: GPIO -> 1k resistor -> 2N3904 base; buzzer between supply and collector ----
 static const uint8_t BUZZER_PINS[4] = {25, 26, 27, 32};  // four buzzers; the converter decides what each one plays
 

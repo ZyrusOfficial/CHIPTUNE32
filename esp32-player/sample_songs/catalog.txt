@@ -1,0 +1,16 @@
+CATALOG 2
+dense_tracks.ct	425	478d93d5	5538	dense_tracks
+duplicate_notes.ct	39	f6ce692e	500	duplicate_notes
+empty.ct	16	fe5b44e7	0	empty
+extreme_range.ct	124	e7b8a9a8	2750	extreme_range
+long_gap.ct	50	6877c3ad	91000	long_gap
+only_drums.ct	73	c40cf97a	3531	only_drums
+piano_chords.ct	7252	3c036a82	19200	piano_chords
+repeated_notes.ct	90	df5eb4d8	1500	repeated_notes
+single_note.ct	35	47dc4af2	500	single_note
+tempo_change.ct	109	d1c72aa2	6000	tempo_change
+tiny_notes.ct	210	edd9c79b	417	tiny_notes
+type0_channels.ct	399	8af932b5	8000	type0_channels
+test1_melody.ct	268	6cf8697a	16000	test1_melody
+test2_multitrack.ct	2728	777a7dbe	6857	test2_multitrack
+test3_fast_overlap.ct	671	7f26b992	8505	test3_fast_overlap

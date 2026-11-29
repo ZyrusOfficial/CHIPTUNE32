@@ -1,0 +1,19 @@
+{
+  "name": "chiptune-esp32-converter",
+  "version": "0.2.0",
+  "description": "MIDI -> ESP32 buzzer song files (melody finding, exact note selection, 3- or 4-buzzer output)",
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc",
+    "convert": "node dist/cli.js",
+    "test": "sh tests/run_tests.sh"
+  },
+  "dependencies": {
+    "@tonejs/midi": "^2.0.28"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "@types/node": "^20.0.0"
+  },
+  "license": "UNLICENSED"
+}

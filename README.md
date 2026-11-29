@@ -14,7 +14,8 @@
 - **`esp32-player/`** — 4-buzzer ESP32 Arduino firmware (`esp32_player/`) with click-free phase-continuous LEDC PWM, real-time `~s`/`~a`/`~p`/`~v` hardware note envelopes & delayed 6.25 Hz vibrato, buzzer frequency-response calibration sketch (`ESP32_Buzzer_Sweep/`), sample songs, and host C++ unit & hardware simulation test suite (`tests/run_all_tests.sh`).
 - **`MIDI/`** — 10 real-world piano & multi-track test MIDI files.
 - **`ESP32_Chiptune_Wiring_QuickRef.pdf`** — Hardware wiring reference (GPIO 25/26/27/32 -> 1k -> 2N3904 -> passive buzzer + 100 ohm to 5V + flyback diode; buttons GPIO 13/14/18/19; OLED SDA 21 / SCL 22).
-- **`chiptune-converter.zip` & `esp32-player.zip`** — Ready-to-use standalone archives (`chiptune-converter.zip` includes prebuilt `dist/` and runtime `node_modules/`).
+- **`CHIPTUNE32-all-in-one.zip`** — Complete all-in-one turnkey bundle containing both `chiptune-converter/` (with prebuilt `dist/` and runtime `node_modules/`) and `esp32-player/` (4-buzzer + note-shaping firmware, calibration sweep sketch, and tests), plus `MIDI/`, `ESP32_Chiptune_Wiring_QuickRef.pdf`, and `README.md`.
+- **`chiptune-converter.zip` & `esp32-player.zip`** — Individual standalone archives (`chiptune-converter.zip` includes prebuilt `dist/` and runtime `node_modules/`).
 
 ## Quick Commands
 

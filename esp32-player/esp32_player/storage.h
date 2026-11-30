@@ -258,7 +258,13 @@ inline bool ensureSong(const ct::CatalogEntry& c, String& pathOut) {
   const char* tmp = "/dl.tmp";
   LittleFS.remove(tmp);
   Serial.printf("  downloading %s (%u bytes)...\n", c.file, (unsigned)c.size);
-  bool got = getFile(baseUrl() + c.file, tmp, c.size);
+  String songUrl = baseUrl() + c.file;
+  if (CACHE_BUST_CATALOG) {
+    char q[16];
+    snprintf(q, sizeof(q), "?v=%08x", (unsigned)c.crc);
+    songUrl += q;
+  }
+  bool got = getFile(songUrl, tmp, c.size);
   if (!got || !crcMatches(tmp, c) || !validateSong(tmp, &c)) {
     lastError() = got ? "File damaged" : "Download failed";
     LittleFS.remove(tmp);

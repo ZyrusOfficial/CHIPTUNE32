@@ -28,3 +28,4 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t*);
 esp_err_t ledc_set_freq(ledc_mode_t, ledc_timer_t, uint32_t freq_hz);
 esp_err_t ledc_set_duty(ledc_mode_t, ledc_channel_t, uint32_t duty);
 esp_err_t ledc_update_duty(ledc_mode_t, ledc_channel_t);
+esp_err_t ledc_stop(ledc_mode_t, ledc_channel_t, uint32_t idle_level);

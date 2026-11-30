@@ -17,6 +17,7 @@ for p in sorted(glob.glob("esp32_player/*") + glob.glob("ESP32_Buzzer_Sweep/*"))
 ' || FAIL=1
 for std in gnu++11 gnu++17 gnu++20 gnu++23; do
   g++ -std=$std -fsyntax-only -Wall -Wextra -Wpedantic -Werror -DARDUINO=10819 -DESP32 -Itests/stubs -Iesp32_player tests/stubs/sketch_check.cpp && \
+  g++ -std=$std -fsyntax-only -Wall -Wextra -Wpedantic -Werror -DARDUINO=10819 -DESP32 -DCONFIG_IDF_TARGET_ESP32=1 -Itests/stubs -Iesp32_player tests/stubs/sketch_check.cpp && \
   g++ -std=$std -fsyntax-only -Wall -Wextra -Wpedantic -Werror -DARDUINO=10819 -DESP32 -Itests/stubs -x c++ ESP32_Buzzer_Sweep/ESP32_Buzzer_Sweep.ino && \
   echo "  $std OK" || FAIL=1
 done

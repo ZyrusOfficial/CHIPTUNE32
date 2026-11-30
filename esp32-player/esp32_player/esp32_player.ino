@@ -185,6 +185,7 @@ static void startTick() {
   args.arg = nullptr;
   args.dispatch_method = ESP_TIMER_TASK;
   args.name = "chiptune";
+  args.skip_unhandled_events = true;
   esp_timer_handle_t handle;
   if (esp_timer_create(&args, &handle) == ESP_OK) esp_timer_start_periodic(handle, 1000);
   else Serial.println("Could not start the playback timer");

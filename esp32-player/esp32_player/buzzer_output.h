@@ -3,6 +3,9 @@
 #pragma once
 #include <stdint.h>
 #include "driver/ledc.h"
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#include "soc/ledc_struct.h"
+#endif
 #include "player_core.h"
 
 class BuzzerOutput : public ct::Output {
@@ -11,6 +14,7 @@ class BuzzerOutput : public ct::Output {
     for (int i = 0; i < 4; i++) {
       hz_[i] = 0;
       duty_[i] = 0;
+      busyTicks_[i] = 0;
       ledc_timer_config_t t = {};
       t.speed_mode = kMode;
       t.duty_resolution = LEDC_TIMER_10_BIT;
@@ -33,6 +37,10 @@ class BuzzerOutput : public ct::Output {
 
   void tone(uint8_t voice, uint32_t hz, uint16_t duty1000) override {
     if (voice > 3) return;
+    if (duty1000 == 0) {
+      silence(voice);
+      return;
+    }
     if (hz < kMinHz) hz = kMinHz;  // a 10-bit timer cannot go much lower
     if (hz > kMaxHz) hz = kMaxHz;
     if (hz != hz_[voice]) {
@@ -40,17 +48,37 @@ class BuzzerOutput : public ct::Output {
     }
     uint32_t duty = (uint32_t)duty1000 * 1024u / 1000u;
     if (duty > 1023) duty = 1023;
+    if (duty == 0) duty = 1;
     setDuty(voice, duty);
   }
 
   void silence(uint8_t voice) override {
-    if (voice > 3) return;
-    setDuty(voice, 0);
+    if (voice > 3 || duty_[voice] == 0) return;
+#if defined(CONFIG_IDF_TARGET_ESP32)
+    // On classic ESP32 under ESP-IDF 5.x, ledc_update_duty() spin-waits inside a critical section until
+    // conf1.duty_start self-clears at the end of the PWM period (up to 12.5 ms at 80 Hz), starving CPU 0's
+    //IDLE0 watchdog during 1 ms drum envelopes. ledc_stop() disables output immediately without spinning.
+    LEDC.channel_group[kMode].channel[voice].conf1.duty_start = 0;
+    ledc_stop(kMode, (ledc_channel_t)voice, 0);
+    busyTicks_[voice] = 0;
+#else
+    ledc_set_duty(kMode, (ledc_channel_t)voice, 0);
+    ledc_update_duty(kMode, (ledc_channel_t)voice);
+#endif
+    duty_[voice] = 0;
   }
 
  private:
   void setDuty(uint8_t voice, uint32_t duty) {
     if (duty == duty_[voice]) return;
+#if defined(CONFIG_IDF_TARGET_ESP32)
+    if (duty_[voice] != 0 && LEDC.channel_group[kMode].channel[voice].conf1.duty_start) {
+      // Previous PWM period is still in flight; defer mid-cycle envelope step instead of busy-spinning CPU 0.
+      if (++busyTicks_[voice] <= 12) return;
+    }
+    busyTicks_[voice] = 0;
+    LEDC.channel_group[kMode].channel[voice].conf1.duty_start = 0;
+#endif
     ledc_set_duty(kMode, (ledc_channel_t)voice, duty);
     ledc_update_duty(kMode, (ledc_channel_t)voice);
     duty_[voice] = duty;
@@ -61,4 +89,5 @@ class BuzzerOutput : public ct::Output {
   static const uint32_t kMaxHz = 12000;
   uint32_t hz_[4];
   uint32_t duty_[4];
+  uint8_t busyTicks_[4];
 };

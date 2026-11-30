@@ -631,12 +631,15 @@ function runWranglerAsync(subArgs: string[], timeoutMs = 120000): Promise<{ code
 
 // Parse CLI args
 let port = Number(process.env.PORT) || 4321;
+let explicitPort = Boolean(process.env.PORT);
 let outDir = path.join(CONV_ROOT, 'out');
 let autoOpen = false;
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--port' && argv[i + 1]) port = Number(argv[++i]) || 4321;
-  else if (argv[i] === '--out' && argv[i + 1]) outDir = path.resolve(argv[++i]);
+  if (argv[i] === '--port' && argv[i + 1]) {
+    port = Number(argv[++i]) || 4321;
+    explicitPort = true;
+  } else if (argv[i] === '--out' && argv[i + 1]) outDir = path.resolve(argv[++i]);
   else if (argv[i] === '--midi-dir' && argv[i + 1]) MIDI_DIR = path.resolve(argv[++i]);
   else if (argv[i] === '--meta' && argv[i + 1]) META_PATH = path.resolve(argv[++i]);
   else if (argv[i] === '--profiles' && argv[i + 1]) USER_PROFILES_PATH = path.resolve(argv[++i]);
@@ -933,17 +936,47 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+function openBrowserWindow(localUrl: string) {
+  if (process.platform === 'win32') {
+    const candidates = [
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(process.env['ProgramFiles'] || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(process.env['ProgramFiles'] || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      process.env['LOCALAPPDATA'] ? path.join(process.env['LOCALAPPDATA'], 'Google', 'Chrome', 'Application', 'chrome.exe') : '',
+    ].filter(Boolean);
+    for (const exe of candidates) {
+      if (fs.existsSync(exe)) {
+        try {
+          const child = spawn(exe, [`--app=${localUrl}`], { detached: true, stdio: 'ignore' });
+          child.unref();
+          return;
+        } catch {}
+      }
+    }
+    exec(`cmd /c start "" "${localUrl}"`);
+  } else if (process.platform === 'darwin') {
+    exec(`open "${localUrl}"`);
+  } else {
+    exec(`xdg-open "${localUrl}" >/dev/null 2>&1 || true`);
+  }
+}
+
+let portAttempts = 0;
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE' && !explicitPort && portAttempts < 15) {
+    portAttempts++;
+    port++;
+    server.listen(port, '0.0.0.0');
+    return;
+  }
+  console.error(`Failed to start CHIPTUNE32 Studio on port ${port}: ${err.message}`);
+  process.exit(1);
+});
+
 server.listen(port, '0.0.0.0', () => {
   const localUrl = `http://127.0.0.1:${port}`;
   console.log(`\n  CHIPTUNE32 Studio running at: ${localUrl}`);
   console.log(`  Catalog folder:               ${outDir}\n`);
-  if (autoOpen) {
-    if (process.platform === 'win32') {
-      exec(`start msedge --app=${localUrl} || start "" "${localUrl}"`);
-    } else if (process.platform === 'darwin') {
-      exec(`open "${localUrl}"`);
-    } else {
-      exec(`xdg-open "${localUrl}" >/dev/null 2>&1 || true`);
-    }
-  }
+  if (autoOpen) openBrowserWindow(localUrl);
 });

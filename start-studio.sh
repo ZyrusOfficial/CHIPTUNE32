@@ -7,6 +7,10 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+if [ ! -f "node_modules/@tonejs/midi/build/Midi.js" ]; then
+  npm install --no-audit --no-fund
+fi
+
 if [ ! -f "dist/studio.js" ]; then
   npm run build
 fi

@@ -34,7 +34,7 @@ export function loadConfig(): PublishConfig | null {
   const p = configPath();
   if (!fs.existsSync(p)) return null;
   try {
-    const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const c = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
     if (typeof c.project === 'string' && typeof c.baseUrl === 'string' && typeof c.branch === 'string') return c;
   } catch {
     /* fall through */

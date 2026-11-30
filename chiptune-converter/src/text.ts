@@ -175,6 +175,32 @@ function readHeader(filePath: string): { lengthMs: number; title: string } | nul
   }
 }
 
+// Picks a safe 1..24 char [a-z0-9_] file stem for <slug>.ct without colliding when multiple songs share
+// a 24-character prefix or use non-ASCII (e.g. Japanese/Korean/Chinese) filenames.
+export function chooseSongSlug(outDir: string, rawBase: string, songTitle: string): string {
+  const normBase = rawBase.normalize('NFKC').trim();
+  const rawAscii = normBase.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const hashHex = crc32(Buffer.from(normBase.toLowerCase(), 'utf8')).toString(16).padStart(8, '0');
+
+  if (!rawAscii) {
+    return /[^\x00-\x7f]/.test(normBase) ? `song_${hashHex}` : 'song';
+  }
+
+  const primary = rawAscii.slice(0, 24).replace(/_+$/, '') || 'song';
+  const lossy = rawAscii.length > 24 || /[^\x00-\x7f]/.test(normBase);
+  if (!lossy || !fs.existsSync(outDir)) return primary;
+
+  const existingPrimary = path.join(outDir, `${primary}.ct`);
+  if (!fs.existsSync(existingPrimary) && Buffer.byteLength(songTitle, 'utf8') < 47) return primary;
+  if (fs.existsSync(existingPrimary)) {
+    const h = readHeader(existingPrimary);
+    if (!h || (h.title === songTitle && Buffer.byteLength(songTitle, 'utf8') < 47)) return primary;
+  }
+
+  const prefix = primary.slice(0, 19).replace(/_+$/, '') || 'song';
+  return `${prefix}_${hashHex.slice(0, 4)}`;
+}
+
 function readOrder(catPath: string): string[] {
   if (!fs.existsSync(catPath)) return [];
   const lines = fs.readFileSync(catPath, 'utf8').split('\n');

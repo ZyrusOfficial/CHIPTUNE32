@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc",
     "convert": "node dist/cli.js",
+    "studio": "node dist/studio.js",
     "test": "sh tests/run_tests.sh"
   },
   "dependencies": {

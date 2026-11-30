@@ -7,4 +7,8 @@ __pycache__/
 *.pyc
 legacy_backup/
 esp32-player/esp32_player/secrets.h
+chiptune-converter/.studio-meta.json
+chiptune-converter/profiles.user.json
+chiptune-converter/publish.config.json
+chiptune-converter/response.json
 /tmp_*

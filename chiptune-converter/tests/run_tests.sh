@@ -22,4 +22,5 @@ python3 tests/check_rules.py out4 4 || FAIL=1
 python3 tests/check_publish.py || FAIL=1
 python3 tests/check_limits.py || FAIL=1
 python3 tests/check_engine3.py || FAIL=1
+node tests/check_studio.js || FAIL=1
 [ "$FAIL" = 0 ] && echo "ALL OK" || { echo "SOME FAILED"; exit 1; }

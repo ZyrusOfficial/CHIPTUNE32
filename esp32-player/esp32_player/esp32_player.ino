@@ -174,7 +174,10 @@ static void chirpError() {
 
 // ---- the 1 ms heartbeat that plays the song -----------------------------------------------------
 
-static void tickCallback(void*) { player.tick(); }
+static void tickCallback(void* arg) {
+  (void)arg;
+  player.tick();
+}
 
 static void startTick() {
   esp_timer_create_args_t args = {};
@@ -182,6 +185,7 @@ static void startTick() {
   args.arg = nullptr;
   args.dispatch_method = ESP_TIMER_TASK;
   args.name = "chiptune";
+  args.skip_unhandled_events = true;
   esp_timer_handle_t handle;
   if (esp_timer_create(&args, &handle) == ESP_OK) esp_timer_start_periodic(handle, 1000);
   else Serial.println("Could not start the playback timer");

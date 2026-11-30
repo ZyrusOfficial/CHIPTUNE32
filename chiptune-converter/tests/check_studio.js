@@ -1,6 +1,7 @@
 // End-to-end integration test for CHIPTUNE32 Studio HTTP server & endpoints.
 const assert = require('assert');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -9,9 +10,28 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chiptune32-studio-'));
   const outDir = path.join(tmp, 'out');
   const midiDir = path.join(tmp, 'MIDI');
+  const siteDir = path.join(tmp, 'site');
+  const wranglerLog = path.join(tmp, 'wrangler.log');
+  const pubCfgPath = path.join(tmp, 'publish.config.json');
   const metaPath = path.join(tmp, 'meta.json');
   const profilesPath = path.join(tmp, 'profiles.json');
   fs.mkdirSync(midiDir, { recursive: true });
+  fs.mkdirSync(siteDir, { recursive: true });
+
+  // Tiny static HTTP server simulating Cloudflare Pages for Studio publish verification
+  const siteSrv = http.createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1');
+    const fp = path.join(siteDir, path.basename(u.pathname));
+    if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+      res.writeHead(200, { 'Cache-Control': 'no-store' });
+      res.end(fs.readFileSync(fp));
+    } else {
+      res.writeHead(404);
+      res.end('missing');
+    }
+  });
+  await new Promise((r) => siteSrv.listen(0, '127.0.0.1', r));
+  const siteBaseUrl = `http://127.0.0.1:${siteSrv.address().port}/`;
 
   const sampleA = path.resolve(__dirname, 'fixtures', 'piano_chords.mid');
   const sampleB = path.resolve(__dirname, 'fixtures', 'dense_tracks.mid');
@@ -28,7 +48,17 @@ async function main() {
       '--meta', metaPath,
       '--profiles', profilesPath,
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        CHIPTUNE_PUBLISH_CONFIG: pubCfgPath,
+        CHIPTUNE_WRANGLER: `${process.execPath} ${path.resolve(__dirname, 'fake_wrangler.js')}`,
+        FAKE_SITE: siteDir,
+        FAKE_LOG: wranglerLog,
+        FAKE_MODE: 'ok',
+      },
+    }
   );
 
   try {
@@ -141,9 +171,33 @@ async function main() {
     st = await (await fetch(base + '/api/state')).json();
     assert.strictEqual(st.songs.length, 1);
 
+    // 8. Wrangler whoami, login, project setup (pages project create), and live publish + verify!
+    const who = await (await fetch(base + '/api/publish/whoami')).json();
+    assert.strictEqual(who.loggedIn, true);
+    assert(who.summary.includes('user@example.com'));
+
+    const lgn = await (await fetch(base + '/api/publish/login', { method: 'POST', body: '{}' })).json();
+    assert.strictEqual(lgn.ok, true);
+
+    const setupRes = await (await fetch(base + '/api/publish/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project: 'demo-songs', baseUrl: siteBaseUrl, existing: false }),
+    })).json();
+    assert.strictEqual(setupRes.ok, true);
+
+    const pubRes = await (await fetch(base + '/api/publish/run', { method: 'POST', body: '{}' })).json();
+    assert.strictEqual(pubRes.code, 0);
+    st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.syncState, 'synced');
+    const wCalls = fs.readFileSync(wranglerLog, 'utf8');
+    assert(wCalls.includes('pages project create demo-songs --production-branch main'));
+    assert(wCalls.includes('pages deploy'));
+
     console.log('studio server checks OK');
   } finally {
     child.kill('SIGTERM');
+    siteSrv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }

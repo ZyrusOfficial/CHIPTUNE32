@@ -17,7 +17,21 @@
 - **`CHIPTUNE32-all-in-one.zip`** — Complete all-in-one turnkey bundle containing both `chiptune-converter/` (with prebuilt `dist/` and runtime `node_modules/`) and `esp32-player/` (4-buzzer + note-shaping firmware, calibration sweep sketch, and tests), plus `MIDI/`, `ESP32_Chiptune_Wiring_QuickRef.pdf`, and `README.md`.
 - **`chiptune-converter.zip` & `esp32-player.zip`** — Individual standalone archives (`chiptune-converter.zip` includes prebuilt `dist/` and runtime `node_modules/`).
 
-## Quick Commands
+## CHIPTUNE32 Studio (GUI Song Manager & 4-Buzzer Previewer)
+
+Add, preview, reorder, swap, and publish songs without touching the command line:
+
+- **Windows**: Double-click **`Start CHIPTUNE32 Studio.bat`**
+- **macOS / Linux**: Run `./start-studio.sh` (or `cd chiptune-converter && npm run studio`)
+
+Features inside **CHIPTUNE32 Studio**:
+- **Drag-and-Drop MIDI Queue & `MIDI/` Folder Scanner** — Convert single or batch `.mid` / `.midi` files with 6 curated conversion profiles (*ESP32 Studio 4-Buzzer*, *Solo Piano & Ballad*, *J-Rock / Anime Band*, *Retro 8-Bit Shimmer*, *Clean Sustained Voices*, *Legacy 3-Buzzer Board*) plus custom user presets.
+- **Real-Time 4-Buzzer WebAudio Hardware Synth & Piano Roll** — Audition exact `CT1` output with hardware-accurate `~a` attack, `~p` pluck decay, delayed 6.25 Hz `~v` vibrato, pitch-swept drums, and per-buzzer **Mute / Solo** (`M`/`S`) buttons before uploading.
+- **Pixel-Exact 128×32 SSD1306 5×7 OLED Simulator** — Preview exact title scrolling, `#slot` numbering, and playhead progress as rendered on the physical ESP32 screen.
+- **Full Catalog Management (`#01..#96`)** — Reorder ESP32 Prev/Next button order, inline rename titles, bulk delete, or **Swap** any song slot in-place with automatic cache-busting filenames.
+- **1-Click Cloudflare Pages Publish & BOM-Free `secrets.h` Writer** — Deploy directly to Cloudflare Pages and write guaranteed pure-ASCII `esp32-player/esp32_player/secrets.h`.
+
+## Quick CLI Commands
 
 Convert all MIDIs in a folder (4-buzzer mode) and publish to Cloudflare Pages:
 

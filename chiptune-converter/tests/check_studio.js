@@ -1,0 +1,154 @@
+// End-to-end integration test for CHIPTUNE32 Studio HTTP server & endpoints.
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chiptune32-studio-'));
+  const outDir = path.join(tmp, 'out');
+  const midiDir = path.join(tmp, 'MIDI');
+  const metaPath = path.join(tmp, 'meta.json');
+  const profilesPath = path.join(tmp, 'profiles.json');
+  fs.mkdirSync(midiDir, { recursive: true });
+
+  const sampleA = path.resolve(__dirname, 'fixtures', 'piano_chords.mid');
+  const sampleB = path.resolve(__dirname, 'fixtures', 'dense_tracks.mid');
+  fs.copyFileSync(sampleA, path.join(midiDir, 'piano_chords.mid'));
+
+  const port = 14321 + Math.floor(Math.random() * 2000);
+  const child = spawn(
+    process.execPath,
+    [
+      path.resolve(__dirname, '..', 'dist', 'studio.js'),
+      '--port', String(port),
+      '--out', outDir,
+      '--midi-dir', midiDir,
+      '--meta', metaPath,
+      '--profiles', profilesPath,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Studio startup timeout')), 8000);
+      child.stdout.on('data', (d) => {
+        if (String(d).includes('CHIPTUNE32 Studio running')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.on('exit', (code) => reject(new Error('Studio exited early: ' + code)));
+    });
+
+    const base = `http://127.0.0.1:${port}`;
+    const htmlRes = await fetch(base + '/');
+    assert.strictEqual(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert(html.includes('CHIPTUNE32') && html.includes('Studio'));
+
+    // 1. Initial state
+    let st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.songs.length, 0);
+    assert(st.profiles.length >= 6);
+    assert.strictEqual(st.midiFolderFiles.length, 1);
+
+    // 2. Inspect MIDI
+    const b64B = fs.readFileSync(sampleB).toString('base64');
+    const insp = await (await fetch(base + '/api/inspect-midi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName: 'dense_tracks.mid', base64: b64B }),
+    })).json();
+    assert(insp.suggestedTitle.length > 0);
+    assert(Array.isArray(insp.tracks) && insp.tracks.length > 0);
+
+    // 3. Convert folder + upload convert
+    const cf = await (await fetch(base + '/api/convert-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileNames: ['piano_chords.mid'], options: st.profiles[0].options }),
+    })).json();
+    assert.strictEqual(cf.converted.length, 1);
+
+    const cu = await (await fetch(base + '/api/convert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ fileName: 'dense_tracks.mid', base64: b64B, title: 'Dense Band Test' }],
+        options: st.profiles[0].options,
+      }),
+    })).json();
+    assert.strictEqual(cu.converted.length, 1);
+
+    // 4. Verify catalog order & song preview parser
+    st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.songs.length, 2);
+    const songDetail = await (await fetch(base + '/api/song/' + encodeURIComponent(st.songs[1].file))).json();
+    assert.strictEqual(songDetail.title, 'Dense Band Test');
+    assert(songDetail.totalNotes > 10);
+    assert.strictEqual(songDetail.voices.length, 4);
+
+    // 5. Rename & Reorder
+    const ren = await (await fetch(base + '/api/songs/rename', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: st.songs[0].file, title: 'Renamed First Song' }),
+    })).json();
+    assert.strictEqual(ren.title, 'Renamed First Song');
+
+    const reversed = [st.songs[1].file, st.songs[0].file];
+    await fetch(base + '/api/songs/reorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order: reversed }),
+    });
+    st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.songs[0].file, reversed[0]);
+    assert.strictEqual(st.songs[1].title, 'Renamed First Song');
+
+    // 6. Swap in-place (cache-busting fresh .ct filename in exact same slot #1!)
+    const oldSlot1File = st.songs[0].file;
+    const sw = await (await fetch(base + '/api/convert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ fileName: 'dense_tracks.mid', base64: b64B, title: 'Swapped Slot One', replaceFile: oldSlot1File }],
+        options: st.profiles[0].options,
+      }),
+    })).json();
+    assert.notStrictEqual(sw.converted[0].file, oldSlot1File, 'Swap must mint a fresh cache-busted .ct filename');
+    assert(!fs.existsSync(path.join(outDir, oldSlot1File)), 'Old replaced .ct must be deleted');
+    st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.songs.length, 2);
+    assert.strictEqual(st.songs[0].file, sw.converted[0].file, 'Swapped song must stay in slot #1');
+
+    // 7. Save & delete custom profile + delete song
+    const sp = await (await fetch(base + '/api/profiles/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'My Custom 4BZ', description: 'Test', options: st.profiles[0].options }),
+    })).json();
+    assert(sp.id.startsWith('user_'));
+
+    await fetch(base + '/api/songs/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: [st.songs[0].file] }),
+    });
+    st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.songs.length, 1);
+
+    console.log('studio server checks OK');
+  } finally {
+    child.kill('SIGTERM');
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -47,7 +47,7 @@ function saveConfig(c: PublishConfig): void {
 }
 
 // The Wrangler command. Tests replace it with a fake through CHIPTUNE_WRANGLER.
-function wranglerCmd(): string[] {
+export function wranglerCmd(): string[] {
   const o = process.env.CHIPTUNE_WRANGLER;
   return o ? o.split(' ').filter(Boolean) : ['npx', '--yes', 'wrangler@4'];
 }
@@ -57,16 +57,27 @@ export function quoteArg(a: string, windows: boolean): string {
   return /^[A-Za-z0-9_\-./:=@\\]+$/.test(a) ? a : '"' + a.replace(/"/g, '\\"') + '"';
 }
 
-function run(args: string[]): number {
+function stripAnsi(s: string): string {
+  return s.replace(/\x1b\[[0-9;]*m/g, '');
+}
+
+function run(args: string[], captureLog?: (s: string) => void): { code: number; output: string } {
   const win = process.platform === 'win32';
+  const stdio = captureLog ? ('pipe' as const) : ('inherit' as const);
   const r = win
-    ? spawnSync(args.map((a) => quoteArg(a, true)).join(' '), { stdio: 'inherit', shell: true })
-    : spawnSync(args[0], args.slice(1), { stdio: 'inherit' });
-  if (r.error) {
-    console.error('Could not start the command: ' + r.error.message + '\nIs Node.js (with npx) installed and on your PATH?');
-    return 1;
+    ? spawnSync(args.map((a) => quoteArg(a, true)).join(' '), { stdio, shell: true, encoding: 'utf8' })
+    : spawnSync(args[0], args.slice(1), { stdio, encoding: 'utf8' });
+  const combined = captureLog ? stripAnsi(`${r.stdout || ''}${r.stderr || ''}`) : '';
+  if (captureLog && combined.trim()) {
+    for (const ln of combined.trimEnd().split(/\r?\n/)) captureLog(ln);
   }
-  return r.status === null ? 1 : r.status;
+  if (r.error) {
+    const msg = 'Could not start the command: ' + r.error.message + '\nIs Node.js (with npx) installed and on your PATH?';
+    if (captureLog) captureLog(msg);
+    else console.error(msg);
+    return { code: 1, output: combined };
+  }
+  return { code: r.status === null ? 1 : r.status, output: combined };
 }
 
 export interface LocalSong {
@@ -169,24 +180,29 @@ export interface PublishOptions {
 
 // Returns 0 = published and verified, 1 = problem before or during the upload, 2 = uploaded but the check failed.
 export async function publishFolder(outDir: string, opts: PublishOptions = {}): Promise<number> {
+  const hasCustomLog = Boolean(opts.log);
   const log = opts.log || ((s: string) => console.log(s));
+  const err = (s: string) => {
+    if (hasCustomLog) log(s);
+    else console.error(s);
+  };
   const cfg = loadConfig();
   if (!cfg) {
-    console.error('Not set up yet. Run once:  node dist/publish.js --setup <project-name>   (see the publishing guide)');
+    err('Not set up yet. Open Cloudflare & Wi-Fi Setup first (or run: node dist/publish.js --setup <project-name>).');
     return 1;
   }
   let local;
   try {
     local = readLocalCatalog(outDir);
   } catch (e) {
-    console.error('Error: ' + (e as Error).message);
+    err('Error: ' + (e as Error).message);
     return 1;
   }
   if (local.songs.length === 0) {
-    console.error('Error: the song list is empty, nothing to publish.');
+    err('Error: the song list is empty, nothing to publish.');
     return 1;
   }
-  for (const w of limitWarnings(local.songs.length, Math.max(0, ...local.songs.map((x) => x.size)))) console.error('Warning: ' + w);
+  for (const w of limitWarnings(local.songs.length, Math.max(0, ...local.songs.map((x) => x.size)))) err('Warning: ' + w);
   const site = stage(outDir, local.songs, local.text);
   try {
     log(`Publishing ${local.songs.length} song(s) to ${cfg.baseUrl}`);
@@ -196,9 +212,9 @@ export async function publishFolder(outDir: string, opts: PublishOptions = {}): 
       return 0;
     }
     const args = [...wranglerCmd(), 'pages', 'deploy', site, '--project-name', cfg.project, '--branch', cfg.branch, '--commit-dirty=true', '--commit-message', 'chiptune-update'];
-    const code = run(args);
+    const { code } = run(args, hasCustomLog ? log : undefined);
     if (code !== 0) {
-      console.error('The upload failed. If Wrangler asked you to log in, run:  npx wrangler login   and try again.');
+      err('The upload failed. If Wrangler asked you to log in, click "Sign in to Cloudflare" (or run: npx wrangler login) and try again.');
       return 1;
     }
     if (opts.verify === false) {
@@ -208,8 +224,8 @@ export async function publishFolder(outDir: string, opts: PublishOptions = {}): 
     log('Checking the live site...');
     const problem = await verifyRemote(cfg, local.songs, local.text, log);
     if (problem) {
-      console.error(`The upload finished, but the check failed: ${problem}`);
-      console.error(`If the address is wrong, find your project's address in the Cloudflare dashboard (Workers & Pages) and run:\n  node dist/publish.js --setup ${cfg.project} --existing --url https://THE-ADDRESS/`);
+      err(`The upload finished, but the check failed: ${problem}`);
+      err(`If the address is wrong, find your project's address in the Cloudflare dashboard (Workers & Pages) and run:\n  node dist/publish.js --setup ${cfg.project} --existing --url https://THE-ADDRESS/`);
       return 2;
     }
     log(`Done. All ${local.songs.length} song(s) and the catalog are online and match.`);
@@ -220,29 +236,41 @@ export async function publishFolder(outDir: string, opts: PublishOptions = {}): 
   }
 }
 
-export function setupProject(project: string, url: string | undefined, existing: boolean): number {
+export function setupProject(project: string, url: string | undefined, existing: boolean, captureLog?: (s: string) => void): number {
+  const err = (s: string) => {
+    if (captureLog) captureLog(s);
+    else console.error(s);
+  };
+  const info = (s: string) => {
+    if (captureLog) captureLog(s);
+    else console.log(s);
+  };
   if (!PROJECT_NAME.test(project)) {
-    console.error('Error: the project name may only use lowercase letters, digits and hyphens (not at the start or end), up to 58 characters.');
+    err('Error: the project name may only use lowercase letters, digits and hyphens (not at the start or end), up to 58 characters.');
     return 1;
   }
   let baseUrl = url || `https://${project}.pages.dev/`;
   if (!/^https?:\/\//.test(baseUrl)) {
-    console.error('Error: --url must start with https:// (or http://)');
+    err('Error: --url must start with https:// (or http://)');
     return 1;
   }
   if (!baseUrl.endsWith('/')) baseUrl += '/';
   if (!existing) {
-    const code = run([...wranglerCmd(), 'pages', 'project', 'create', project, '--production-branch', 'main']);
-    if (code !== 0) {
-      console.error('Wrangler could not create the project. If it asked you to log in, run:  npx wrangler login\nIf the project already exists, run this again with --existing');
+    const r = run([...wranglerCmd(), 'pages', 'project', 'create', project, '--production-branch', 'main'], captureLog);
+    if (r.code !== 0) {
+      err('Wrangler could not create the project. If it asked you to log in, click "Sign in to Cloudflare" (or run: npx wrangler login).\nIf the project already exists, check "Project already exists" (--existing) and try again.');
       return 1;
+    }
+    if (!url) {
+      const mUrl = /https:\/\/[a-z0-9-]+\.pages\.dev\/?/i.exec(r.output);
+      if (mUrl) baseUrl = mUrl[0].endsWith('/') ? mUrl[0] : mUrl[0] + '/';
     }
   }
   saveConfig({ project, branch: 'main', baseUrl });
-  console.log(`Saved ${configPath()}`);
-  console.log(`Put this in secrets.h on the ESP32:   #define BASE_URL "${baseUrl}"`);
-  console.log('Note: if the name was already taken, Cloudflare adds random characters to the address. Check it in the dashboard; if it differs run:');
-  console.log(`  node dist/publish.js --setup ${project} --existing --url https://THE-REAL-ADDRESS/`);
+  info(`Saved ${configPath()}`);
+  info(`Put this in secrets.h on the ESP32:   #define BASE_URL "${baseUrl}"`);
+  info('Note: if the name was already taken, Cloudflare adds random characters to the address. Check it in the dashboard; if it differs run:');
+  info(`  node dist/publish.js --setup ${project} --existing --url https://THE-REAL-ADDRESS/`);
   return 0;
 }
 

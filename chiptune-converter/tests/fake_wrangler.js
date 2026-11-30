@@ -17,6 +17,19 @@ function wipe(dir) {
   for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f));
 }
 
+if (a[0] === 'whoami') {
+  if (mode === 'fail') {
+    console.log('You are not authenticated. Please run `wrangler login`.');
+    process.exit(1);
+  }
+  console.log('You are logged in with an OAuth Token, associated with the email user@example.com!');
+  process.exit(0);
+}
+if (a[0] === 'login') {
+  if (mode === 'fail') process.exit(1);
+  console.log('Successfully logged in.');
+  process.exit(0);
+}
 if (a[0] === 'pages' && a[1] === 'project' && a[2] === 'create') {
   if (mode === 'create-fail') process.exit(1);
   if (a[3] !== 'demo-songs' || a[4] !== '--production-branch' || a[5] !== 'main') process.exit(9);

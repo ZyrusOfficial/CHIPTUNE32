@@ -5,7 +5,7 @@
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { Midi } from '@tonejs/midi';
 import { arrange, DEFAULTS, type InTrack, type Options } from './arrange';
 import { buildEvents } from './encode';
@@ -17,7 +17,7 @@ import {
   needsFourBuzzerFirmware,
   rebuildCatalog,
 } from './text';
-import { loadConfig, publishFolder, setupProject } from './publish';
+import { loadConfig, publishFolder, quoteArg, setupProject, wranglerCmd } from './publish';
 import { STUDIO_HTML } from './studio_html';
 
 const CONV_ROOT = path.resolve(__dirname, '..');
@@ -603,6 +603,32 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown) {
   res.end(body);
 }
 
+function runWranglerAsync(subArgs: string[], timeoutMs = 120000): Promise<{ code: number; output: string }> {
+  return new Promise((resolve) => {
+    const args = [...wranglerCmd(), ...subArgs];
+    const win = process.platform === 'win32';
+    const child = win
+      ? spawn(args.map((a) => quoteArg(a, true)).join(' '), { shell: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(args[0], args.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      resolve({ code: 124, output: out + '\nTimed out waiting for Wrangler.' });
+    }, timeoutMs);
+    child.stdout?.on('data', (d: Buffer) => { out += d.toString('utf8'); });
+    child.stderr?.on('data', (d: Buffer) => { out += d.toString('utf8'); });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ code: 1, output: out + '\n' + err.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const clean = out.replace(/\x1b\[[0-9;]*m/g, '').trim();
+      resolve({ code: code ?? 1, output: clean });
+    });
+  });
+}
+
 // Parse CLI args
 let port = Number(process.env.PORT) || 4321;
 let outDir = path.join(CONV_ROOT, 'out');
@@ -809,17 +835,48 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/api/publish/whoami') {
+      const r = await runWranglerAsync(['whoami'], 30000);
+      const loggedIn =
+        r.code === 0 &&
+        !/not authenticated|not logged in|run `wrangler login`/i.test(r.output);
+      const emailMatch = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(r.output);
+      sendJson(res, 200, {
+        loggedIn,
+        summary: loggedIn
+          ? emailMatch
+            ? `Signed in (${emailMatch[0]})`
+            : 'Signed in to Cloudflare Wrangler'
+          : 'Not signed in — click "Sign in to Cloudflare" first',
+        logs: r.output,
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/publish/login') {
+      const r = await runWranglerAsync(['login'], 180000);
+      sendJson(res, 200, {
+        ok: r.code === 0,
+        logs: r.output || (r.code === 0 ? 'Wrangler login succeeded.' : 'Wrangler login did not complete.'),
+      });
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/publish/setup') {
       const body = JSON.parse(await readBody(req));
       const project = String(body.project || '').trim();
       const baseUrl = String(body.baseUrl || '').trim() || undefined;
       const existing = Boolean(body.existing);
-      const code = setupProject(project, baseUrl, existing);
-      if (code !== 0) throw new Error('Invalid Cloudflare Pages project name or URL.');
+      const logs: string[] = [];
+      const code = setupProject(project, baseUrl, existing, (s) => logs.push(s));
+      if (code !== 0) {
+        throw new Error(logs.join('\n') || 'Wrangler setup failed.');
+      }
       const cfg = loadConfig();
       sendJson(res, 200, {
         ok: true,
-        message: `Saved publish.config.json\nProject: ${cfg?.project}\nBASE_URL: ${cfg?.baseUrl}`,
+        config: cfg,
+        message: logs.join('\n') || `Saved publish.config.json\nProject: ${cfg?.project}\nBASE_URL: ${cfg?.baseUrl}`,
       });
       return;
     }

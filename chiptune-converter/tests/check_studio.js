@@ -194,6 +194,36 @@ async function main() {
     assert(wCalls.includes('pages project create demo-songs --production-branch main'));
     assert(wCalls.includes('pages deploy'));
 
+    // 9. Wipe local out/ + MIDI/ ("second PC") and verify Cloud Pull downloads .ct + editable .mid + enables Reconvert & .mid download!
+    const publishedCtName = st.songs[0].file;
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.rmSync(midiDir, { recursive: true, force: true });
+    const pullRes = await (await fetch(base + '/api/publish/pull', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'merge' }),
+    })).json();
+    assert.strictEqual(pullRes.code, 0);
+    assert.strictEqual(pullRes.downloadedCt, 1);
+    assert.strictEqual(pullRes.downloadedMidi, 1);
+
+    st = await (await fetch(base + '/api/state')).json();
+    assert.strictEqual(st.songs.length, 1);
+    assert.strictEqual(st.songs[0].file, publishedCtName);
+    assert.strictEqual(st.songs[0].hasMidi, true);
+
+    const midDl = await fetch(base + '/api/midi/' + encodeURIComponent(publishedCtName));
+    assert.strictEqual(midDl.status, 200);
+    const midBuf = Buffer.from(await midDl.arrayBuffer());
+    assert.strictEqual(midBuf.slice(0, 4).toString('ascii'), 'MThd');
+
+    const reconv = await (await fetch(base + '/api/reconvert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: publishedCtName, options: st.profiles[1].options }),
+    })).json();
+    assert(reconv.file.endsWith('.ct'));
+
     console.log('studio server checks OK');
   } finally {
     child.kill('SIGTERM');

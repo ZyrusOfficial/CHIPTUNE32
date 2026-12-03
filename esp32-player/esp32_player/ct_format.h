@@ -257,6 +257,10 @@ inline bool validSongFileName(const char* f) {
 // Parses the whole catalog text. Returns the number of songs stored in out[] (at most maxEntries),
 // or -1 when the first line is not "CATALOG 2". Bad lines are skipped.
 inline int parseCatalog(const char* text, size_t len, CatalogEntry* out, int maxEntries) {
+  if (len >= 3 && (uint8_t)text[0] == 0xEF && (uint8_t)text[1] == 0xBB && (uint8_t)text[2] == 0xBF) {
+    text += 3;
+    len -= 3;
+  }
   const char* p = text;
   const char* end = text + len;
   bool first = true;

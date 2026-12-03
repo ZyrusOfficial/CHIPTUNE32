@@ -99,10 +99,31 @@ check(rc == 0 and "would upload catalog.txt" in o and "would upload piano_chords
 check(".json" not in o and ".bin" not in o, "dry run lists .json/.bin files")
 rc, o = node([str(out)])
 check(rc == 0 and "match" in o and BASE in o, f"first publish failed: {o}")
-check(site_files() == ["catalog.txt", "index.html", "piano_chords.ct", "single_note.ct", "type0_channels.ct"], f"wrong files online: {site_files()}")
+check(
+    site_files()
+    == [
+        "catalog.txt",
+        "index.html",
+        "piano_chords.ct",
+        "piano_chords.mid",
+        "single_note.ct",
+        "single_note.mid",
+        "studio.manifest",
+        "type0_channels.ct",
+        "type0_channels.mid",
+    ],
+    f"wrong files online: {site_files()}",
+)
 last = calls()[-1]
 check("pages deploy" in last and "--project-name demo-songs" in last and "--branch main" in last, f"wrong wrangler call: {last}")
 check((site / "catalog.txt").read_bytes() == (out / "catalog.txt").read_bytes(), "online catalog differs")
+
+# ---- pull onto a brand-new empty folder ("second device") downloads catalog.txt, .ct, and editable .mid files
+out_second = tmp / "out_second"
+rc, o = node([str(out_second), "--pull"])
+check(rc == 0 and (out_second / "catalog.txt").exists(), f"--pull failed: {o}")
+check((out_second / "piano_chords.ct").read_bytes() == (out / "piano_chords.ct").read_bytes(), "pulled .ct differs")
+check((out_second / "piano_chords.mid").read_bytes() == (fx / "piano_chords.mid").read_bytes(), "pulled editable .mid differs")
 
 # ---- convert --publish does everything in one go; adding a song updates the catalog online
 rc, o = convert("repeated_notes.mid", publish=True)

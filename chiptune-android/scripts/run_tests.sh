@@ -7,7 +7,7 @@ ANDROID_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 JAVA_HOME="${JAVA_HOME:-/tmp/android-sdk/jdk/jdk-17.0.20.1+1}"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-echo "[1/3] Running Java Core & Mock Cloudflare Pages E2E Test Suite..."
+echo "[1/4] Running Java Core & Mock Cloudflare Pages E2E Test Suite..."
 rm -rf /tmp/chiptune-android-tests
 mkdir -p /tmp/chiptune-android-tests
 "$JAVA_HOME/bin/javac" -encoding UTF-8 --release 11 \
@@ -35,10 +35,13 @@ MOCK_PORT="$(sed -n 's/^MOCK_CF_PORT=//p' "$MOCK_LOG" | head -n 1)"
 kill "$MOCK_PID" >/dev/null 2>&1 || true
 trap - EXIT
 
-echo "[2/3] Running Engine 4 WebView Bundle Parity & UI Contract Tests..."
+echo "[2/4] Running Android 14 (API 34) MainActivity Launch & Lifecycle Smoke Test..."
+node "$ANDROID_DIR/tests/run_launch_smoke.mjs"
+
+echo "[3/4] Running Engine 4 WebView Bundle Parity & UI Contract Tests..."
 node "$ANDROID_DIR/tests/test_web_bundle.mjs"
 
-echo "[3/3] Building & Verifying Signed Android APK (API 26..34)..."
+echo "[4/4] Building & Verifying Signed Android APK (API 26..34)..."
 "$ANDROID_DIR/scripts/build_apk.sh"
 
 echo "ALL CHIPTUNE32 ANDROID TESTS & APK VERIFICATION SUCCEEDED!"

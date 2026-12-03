@@ -275,7 +275,7 @@ public final class CatalogStore {
                 File songF = new File(getCatalogDir(), f[0]);
                 if (!SONG_FILE_RE.matcher(f[0]).matches() || !songF.exists()) continue;
                 int size = Integer.parseInt(f[1]);
-                long crc = Long.parseUnsignedLong(f[2], 16);
+                long crc = Long.parseLong(f[2], 16) & 0xFFFFFFFFL;
                 long lengthMs = Long.parseLong(f[3]);
                 res.add(new CatalogSong(res.size() + 1, f[0], size, crc, f[2].toLowerCase(Locale.ROOT), lengthMs, f[4]));
             }

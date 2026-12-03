@@ -8,17 +8,19 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
  * Pure Java Cloudflare Pages Direct Upload & Cloud Pull Sync client for Android.
@@ -115,9 +117,10 @@ public final class CloudflareClient {
                 }
             }
             int code = conn.getResponseCode();
-            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            byte[] resp = readAll(stream);
-            return new HttpResult(code, resp, null);
+            try (InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream()) {
+                byte[] resp = readAll(stream);
+                return new HttpResult(code, resp, null);
+            }
         } catch (Exception e) {
             return new HttpResult(0, new byte[0], e.getMessage() == null ? e.toString() : e.getMessage());
         } finally {
@@ -620,9 +623,11 @@ public final class CloudflareClient {
                 manifestSongs.add(ms);
             }
 
+            SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
             Map<String, Object> manifestObj = new LinkedHashMap<>();
             manifestObj.put("version", 1);
-            manifestObj.put("updatedAt", Instant.now().toString());
+            manifestObj.put("updatedAt", isoFmt.format(new Date()));
             manifestObj.put("songs", manifestSongs);
             List<Object> userProfiles = store.loadUserProfiles();
             if (!userProfiles.isEmpty()) {
@@ -971,7 +976,7 @@ public final class CloudflareClient {
             if (f.length != 5 || !CatalogStore.SONG_FILE_RE.matcher(f[0]).matches()) continue;
             try {
                 int sz = Integer.parseInt(f[1]);
-                long crc = Long.parseUnsignedLong(f[2], 16);
+                long crc = Long.parseLong(f[2], 16) & 0xFFFFFFFFL;
                 long lenMs = Long.parseLong(f[3]);
                 remoteSongs.add(new CatalogStore.CatalogSong(remoteSongs.size() + 1, f[0], sz, crc, f[2].toLowerCase(Locale.ROOT), lenMs, f[4]));
             } catch (NumberFormatException ignored) {}

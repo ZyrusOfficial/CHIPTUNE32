@@ -20,7 +20,7 @@ APKSIGNER="$BUILD_TOOLS/apksigner"
 
 export PATH="$JAVA_HOME/bin:$PATH"
 
-echo "[1/6] Bundling Engine 4 TypeScript converter + @tonejs/midi + launcher icons..."
+echo "[1/6] Bundling Engine 4 TypeScript converter + @tonejs/midi + custom app icons..."
 (cd "$REPO_ROOT/chiptune-converter" && npm run build >/dev/null)
 node "$ANDROID_DIR/web-src/build_web_assets.mjs"
 
@@ -28,7 +28,7 @@ WORK_DIR="/tmp/chiptune32-apk-build"
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR/compiled_res" "$WORK_DIR/gen" "$WORK_DIR/classes" "$WORK_DIR/dex"
 
-echo "[2/6] Compiling Android resources & adaptive vector icons with aapt2..."
+echo "[2/6] Compiling Android resources & adaptive icons with aapt2..."
 "$AAPT2" compile --dir "$ANDROID_DIR/app/src/main/res" -o "$WORK_DIR/compiled_res/res.zip"
 
 "$AAPT2" link \
@@ -71,24 +71,28 @@ echo "[4/6] Dexing bytecode with d8 (--min-api 26)..."
 echo "[5/6] Aligning APK on 4-byte & page boundaries (zipalign -p -f 4)..."
 "$ZIPALIGN" -p -f 4 "$WORK_DIR/unaligned.apk" "$WORK_DIR/aligned.apk"
 
-KEYSTORE="$WORK_DIR/release-signing.jks"
-"$JAVA_HOME/bin/keytool" -genkeypair \
-  -keystore "$KEYSTORE" \
-  -storepass chiptune32 \
-  -keypass chiptune32 \
-  -alias chiptune32 \
-  -keyalg RSA \
-  -keysize 2048 \
-  -validity 10000 \
-  -dname "CN=CHIPTUNE32 Studio, OU=Audio, O=CHIPTUNE32, L=Tarlac, ST=Central Luzon, C=PH" >/dev/null 2>&1
+KEYSTORE="/tmp/android-sdk/chiptune32-signing.jks"
+if [[ ! -f "$KEYSTORE" ]]; then
+  mkdir -p "$(dirname "$KEYSTORE")"
+  "$JAVA_HOME/bin/keytool" -genkeypair \
+    -keystore "$KEYSTORE" \
+    -storepass chiptune32 \
+    -keypass chiptune32 \
+    -alias chiptune32 \
+    -keyalg RSA \
+    -keysize 2048 \
+    -validity 10000 \
+    -dname "CN=CHIPTUNE32 Studio, OU=Audio, O=CHIPTUNE32, L=Tarlac, ST=Central Luzon, C=PH" >/dev/null 2>&1
+fi
 
-OUT_APK="$ANDROID_DIR/CHIPTUNE32-Studio-v2.2.0-android.apk"
-echo "[6/6] Signing APK (v1 + v2 + v3 schemes for Android 8..14+) and verifying..."
+OUT_APK="$ANDROID_DIR/CHIPTUNE32-Studio-v2.2.1-android.apk"
+echo "[6/6] Signing APK (v1 + v2 + v3 schemes for Android 8..15) and verifying..."
 "$APKSIGNER" sign \
   --ks "$KEYSTORE" \
   --ks-key-alias chiptune32 \
   --ks-pass pass:chiptune32 \
   --key-pass pass:chiptune32 \
+  --min-sdk-version 21 \
   --v1-signing-enabled true \
   --v2-signing-enabled true \
   --v3-signing-enabled true \
@@ -97,7 +101,9 @@ echo "[6/6] Signing APK (v1 + v2 + v3 schemes for Android 8..14+) and verifying.
 rm -f "${OUT_APK}.idsig"
 
 "$ZIPALIGN" -c -p 4 "$OUT_APK"
-"$APKSIGNER" verify --verbose "$OUT_APK" | head -n 12
-"$AAPT2" dump badging "$OUT_APK" | head -n 12
+"$APKSIGNER" verify --verbose "$OUT_APK" >"$WORK_DIR/apksigner.txt"
+head -n 10 "$WORK_DIR/apksigner.txt"
+"$AAPT2" dump badging "$OUT_APK" >"$WORK_DIR/badging.txt"
+head -n 12 "$WORK_DIR/badging.txt"
 ls -lh "$OUT_APK"
 echo "APK successfully built & verified: $OUT_APK"

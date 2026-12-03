@@ -1,4 +1,4 @@
-# CHIPTUNE32 Studio for Android (`v2.2.0`)
+# CHIPTUNE32 Studio for Android (`v2.2.1`)
 
 Standalone Android edition of **CHIPTUNE32 Studio** built for **Android 14 (`API 34`) / vivo Y18** (and compatible with Android 8.0+ / `API 26+` devices).
 
@@ -8,7 +8,7 @@ Standalone Android edition of **CHIPTUNE32 Studio** built for **Android 14 (`API
 
 ## Install on vivo Y18 (Android 14 / Funtouch OS 14)
 
-1. Download **[`CHIPTUNE32-Studio-v2.2.0-android.apk`](./CHIPTUNE32-Studio-v2.2.0-android.apk)** (`154 KB`, signed with APK Signature Schemes v2 + v3).
+1. Download **[`CHIPTUNE32-Studio-v2.2.1-android.apk`](./CHIPTUNE32-Studio-v2.2.1-android.apk)** (`271 KB`, signed with APK Signature Schemes v2 + v3).
 2. Tap the downloaded `.apk` in Chrome or **Files / File Manager**.
 3. If prompted on first install, enable **Allow from this source** (*Settings &rarr; Apps &rarr; Special app access &rarr; Install unknown apps*), then tap **Install**.
 4. **Permissions**: Requests **only** `android.permission.INTERNET` (for Cloudflare Pages sync). Picking `.mid` files and exporting `.ct` / `.mid` / `catalog.txt` files use Android's native Storage Access Framework (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`) with zero storage-permission prompts. You can also tap or **Share** any `.mid` file from another app directly into **CHIPTUNE32 Studio**.

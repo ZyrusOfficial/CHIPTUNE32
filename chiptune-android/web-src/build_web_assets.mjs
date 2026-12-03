@@ -451,92 +451,250 @@ const outBundlePath = path.join(assetsDir, 'studio_bundle.js');
 fs.writeFileSync(outBundlePath, bundleJs, 'utf8');
 console.log(`Wrote ${outBundlePath} (${(Buffer.byteLength(bundleJs) / 1024).toFixed(1)} KB)`);
 
-// Also generate clean hardware-styled launcher PNG icons (144x144 xxhdpi & 192x192 xxxhdpi)
-// with zero external image libraries (pure PNG + zlib deflate)!
-function makeLauncherPng(size) {
+// Build crisp launcher PNG icons directly from web-src/app_icon_source.png (zero external deps!)
+function decodePngRgba8(pngBuf) {
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  for (let i = 0; i < 8; i++) {
+    if (pngBuf[i] !== sig[i]) throw new Error('Invalid PNG signature');
+  }
+  let off = 8;
+  let width = 0, height = 0, bitDepth = 0, colorType = 0;
+  const idats = [];
+  while (off < pngBuf.length) {
+    const len = pngBuf.readUInt32BE(off);
+    const type = pngBuf.toString('ascii', off + 4, off + 8);
+    const data = pngBuf.subarray(off + 8, off + 8 + len);
+    off += 12 + len;
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idats.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+  }
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`Unsupported PNG format: bitDepth=${bitDepth}, colorType=${colorType}`);
+  }
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idats));
+  const unfilt = new Uint8Array(height * stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (1 + stride)];
+    const srcRow = y * (1 + stride) + 1;
+    const dstRow = y * stride;
+    const prevRow = (y - 1) * stride;
+    for (let i = 0; i < stride; i++) {
+      const x = raw[srcRow + i];
+      const a = i >= bpp ? unfilt[dstRow + i - bpp] : 0;
+      const b = y > 0 ? unfilt[prevRow + i] : 0;
+      const c = (y > 0 && i >= bpp) ? unfilt[prevRow + i - bpp] : 0;
+      let val = x;
+      if (f === 1) val = (x + a) & 0xff;
+      else if (f === 2) val = (x + b) & 0xff;
+      else if (f === 3) val = (x + ((a + b) >> 1)) & 0xff;
+      else if (f === 4) val = (x + paeth(a, b, c)) & 0xff;
+      unfilt[dstRow + i] = val;
+    }
+  }
+  const rgba = new Uint8Array(width * height * 4);
+  for (let p = 0; p < width * height; p++) {
+    rgba[p * 4] = unfilt[p * bpp];
+    rgba[p * 4 + 1] = unfilt[p * bpp + 1];
+    rgba[p * 4 + 2] = unfilt[p * bpp + 2];
+    rgba[p * 4 + 3] = bpp === 4 ? unfilt[p * bpp + 3] : 255;
+  }
+  return { width, height, rgba };
+}
+
+function encodePngRgba8(width, height, rgba) {
   const crcTable = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     crcTable[n] = c >>> 0;
   }
-  function pngCrc(buf) {
+  const pngCrc = (buf) => {
     let c = 0xffffffff;
     for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
     return (c ^ 0xffffffff) >>> 0;
-  }
-  function chunk(type, data) {
+  };
+  const chunk = (type, data) => {
     const len = Buffer.alloc(4);
     len.writeUInt32BE(data.length, 0);
     const tb = Buffer.from(type, 'ascii');
     const cb = Buffer.alloc(4);
     cb.writeUInt32BE(pngCrc(Buffer.concat([tb, data])), 0);
     return Buffer.concat([len, tb, data, cb]);
+  };
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const rOff = y * (1 + width * 4);
+    raw[rOff] = 0;
+    Buffer.from(rgba.buffer, rgba.byteOffset + y * width * 4, width * 4).copy(raw, rOff + 1);
   }
-
-  const raw = Buffer.alloc(size * (1 + size * 4));
-  const bars = [
-    [0xff, 0x6b, 0x2c, 0.72], // Buzzer 1 signal orange
-    [0x38, 0xbd, 0xf8, 0.50], // Buzzer 2 bass cyan
-    [0xa7, 0x8b, 0xfa, 0.62], // Buzzer 3 counter violet
-    [0x34, 0xd3, 0x99, 0.44], // Buzzer 4 harmony emerald
-  ];
-
-  for (let y = 0; y < size; y++) {
-    const rowOff = y * (1 + size * 4);
-    raw[rowOff] = 0; // filter None
-    const ny = y / (size - 1);
-    for (let x = 0; x < size; x++) {
-      const nx = x / (size - 1);
-      // Rounded hardware chassis (#14171d) with subtle border (#2a3140)
-      let r = 0x14, g = 0x17, b = 0x1d, a = 0xff;
-      const pad = 0.08;
-      const rad = 0.22;
-      let dx = 0, dy = 0;
-      if (nx < pad + rad && ny < pad + rad) { dx = pad + rad - nx; dy = pad + rad - ny; }
-      else if (nx > 1 - pad - rad && ny < pad + rad) { dx = nx - (1 - pad - rad); dy = pad + rad - ny; }
-      else if (nx < pad + rad && ny > 1 - pad - rad) { dx = pad + rad - nx; dy = ny - (1 - pad - rad); }
-      else if (nx > 1 - pad - rad && ny > 1 - pad - rad) { dx = nx - (1 - pad - rad); dy = ny - (1 - pad - rad); }
-
-      if (nx < pad || nx > 1 - pad || ny < pad || ny > 1 - pad || (dx * dx + dy * dy > rad * rad)) {
-        r = 0; g = 0; b = 0; a = 0;
-      } else {
-        // Top-right Teenage Engineering orange LED dot
-        const lx = nx - 0.78, ly = ny - 0.22;
-        if (lx * lx + ly * ly < 0.048 * 0.048) {
-          r = 0xff; g = 0x5a; b = 0x1f;
-        }
-        // 4 Buzzer Equalizer Bars inside the icon!
-        for (let bi = 0; bi < 4; bi++) {
-          const bx0 = 0.21 + bi * 0.155;
-          const bx1 = bx0 + 0.105;
-          const bh = bars[bi][3];
-          const by1 = 0.78;
-          const by0 = by1 - bh * 0.52;
-          if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1) {
-            r = bars[bi][0]; g = bars[bi][1]; b = bars[bi][2];
-          }
-        }
-      }
-      const p = rowOff + 1 + x * 4;
-      raw[p] = r; raw[p + 1] = g; raw[p + 2] = b; raw[p + 3] = a;
-    }
-  }
-
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // 8-bit
-  ihdr[9] = 6; // RGBA
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
-for (const [folder, px] of [['mipmap-mdpi', 48], ['mipmap-hdpi', 72], ['mipmap-xhdpi', 96], ['mipmap-xxhdpi', 144], ['mipmap-xxxhdpi', 192]]) {
+function downsampleBoxRgba(srcW, srcH, srcRgba, dstW, dstH) {
+  const out = new Uint8Array(dstW * dstH * 4);
+  const scaleX = srcW / dstW;
+  const scaleY = srcH / dstH;
+  for (let dy = 0; dy < dstH; dy++) {
+    const sy0 = dy * scaleY;
+    const sy1 = (dy + 1) * scaleY;
+    const iy0 = Math.floor(sy0), iy1 = Math.min(srcH, Math.ceil(sy1));
+    for (let dx = 0; dx < dstW; dx++) {
+      const sx0 = dx * scaleX;
+      const sx1 = (dx + 1) * scaleX;
+      const ix0 = Math.floor(sx0), ix1 = Math.min(srcW, Math.ceil(sx1));
+      let rSum = 0, gSum = 0, bSum = 0, aSum = 0, wSum = 0;
+      for (let sy = iy0; sy < iy1; sy++) {
+        const wy = Math.min(sy + 1, sy1) - Math.max(sy, sy0);
+        for (let sx = ix0; sx < ix1; sx++) {
+          const wx = Math.min(sx + 1, sx1) - Math.max(sx, sx0);
+          const w = wx * wy;
+          const p = (sy * srcW + sx) * 4;
+          const a = srcRgba[p + 3] / 255;
+          rSum += srcRgba[p] * a * w;
+          gSum += srcRgba[p + 1] * a * w;
+          bSum += srcRgba[p + 2] * a * w;
+          aSum += a * w;
+          wSum += w;
+        }
+      }
+      const dp = (dy * dstW + dx) * 4;
+      const outA = wSum > 0 ? aSum / wSum : 0;
+      if (outA > 1e-4) {
+        out[dp] = Math.min(255, Math.round(rSum / aSum));
+        out[dp + 1] = Math.min(255, Math.round(gSum / aSum));
+        out[dp + 2] = Math.min(255, Math.round(bSum / aSum));
+        out[dp + 3] = Math.min(255, Math.round(outA * 255));
+      }
+    }
+  }
+  return out;
+}
+
+const iconSourcePath = path.join(__dirname, 'app_icon_source.png');
+const { width: srcW, height: srcH, rgba: srcRgba } = decodePngRgba8(fs.readFileSync(iconSourcePath));
+
+// 1. Clean squircle master (remove exterior white corner background with smooth AA)
+const squircleRgba = new Uint8Array(srcRgba);
+{
+  const visited = new Uint8Array(srcW * srcH);
+  const queue = new Int32Array(srcW * srcH);
+  let head = 0, tail = 0;
+  for (const [cx, cy] of [[0, 0], [srcW - 1, 0], [0, srcH - 1], [srcW - 1, srcH - 1]]) {
+    const idx = cy * srcW + cx;
+    visited[idx] = 1;
+    queue[tail++] = idx;
+  }
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % srcW, y = (idx / srcW) | 0;
+    const p = idx * 4;
+    const lum = (squircleRgba[p] + squircleRgba[p + 1] + squircleRgba[p + 2]) / 3;
+    if (lum > 42) {
+      const alpha = lum >= 245 ? 0 : Math.max(0, Math.min(255, Math.round(((245 - lum) / (245 - 36)) * 255)));
+      squircleRgba[p] = 35;
+      squircleRgba[p + 1] = 35;
+      squircleRgba[p + 2] = 35;
+      squircleRgba[p + 3] = alpha;
+      if (x > 0 && !visited[idx - 1]) { visited[idx - 1] = 1; queue[tail++] = idx - 1; }
+      if (x + 1 < srcW && !visited[idx + 1]) { visited[idx + 1] = 1; queue[tail++] = idx + 1; }
+      if (y > 0 && !visited[idx - srcW]) { visited[idx - srcW] = 1; queue[tail++] = idx - srcW; }
+      if (y + 1 < srcH && !visited[idx + srcW]) { visited[idx + srcW] = 1; queue[tail++] = idx + srcW; }
+    }
+  }
+}
+
+// 2. Round icon master (clean circular AA mask over center of source icon)
+const roundRgba = new Uint8Array(srcRgba);
+{
+  const cx = (srcW - 1) / 2, cy = (srcH - 1) / 2;
+  const radius = Math.min(srcW, srcH) * 0.485;
+  for (let y = 0; y < srcH; y++) {
+    for (let x = 0; x < srcW; x++) {
+      const dist = Math.hypot(x - cx, y - cy);
+      const p = (y * srcW + x) * 4;
+      if (dist >= radius + 1) {
+        roundRgba[p + 3] = 0;
+      } else if (dist > radius - 1) {
+        roundRgba[p + 3] = Math.round(((radius + 1 - dist) / 2) * 255);
+      }
+    }
+  }
+}
+
+// 3. Adaptive 108dp foreground master (1536x1536 so inner 72dp mask = exact 1024x1024 photo framing)
+const fgW = Math.round(srcW * 1.5), fgH = Math.round(srcH * 1.5);
+const fgRgba = new Uint8Array(fgW * fgH * 4);
+{
+  const bgR = 35, bgG = 35, bgB = 35;
+  const padX = Math.round((fgW - srcW) / 2);
+  const padY = Math.round((fgH - srcH) / 2);
+  const margin = Math.round(srcW * 0.18);
+  for (let y = margin; y < srcH - margin; y++) {
+    for (let x = margin; x < srcW - margin; x++) {
+      const sp = (y * srcW + x) * 4;
+      const r = srcRgba[sp], g = srcRgba[sp + 1], b = srcRgba[sp + 2];
+      const maxDiff = Math.max(Math.abs(r - bgR), Math.abs(g - bgG), Math.abs(b - bgB));
+      if (maxDiff <= 12) continue;
+      let alpha = Math.min(1, maxDiff / (220 - 35));
+      if (maxDiff > 90) alpha = 1;
+      const dp = ((y + padY) * fgW + (x + padX)) * 4;
+      fgRgba[dp] = Math.max(0, Math.min(255, Math.round((r - bgR * (1 - alpha)) / alpha)));
+      fgRgba[dp + 1] = Math.max(0, Math.min(255, Math.round((g - bgG * (1 - alpha)) / alpha)));
+      fgRgba[dp + 2] = Math.max(0, Math.min(255, Math.round((b - bgB * (1 - alpha)) / alpha)));
+      fgRgba[dp + 3] = Math.round(alpha * 255);
+    }
+  }
+}
+
+const densities = [
+  ['mipmap-mdpi', 48, 108],
+  ['mipmap-hdpi', 72, 162],
+  ['mipmap-xhdpi', 96, 216],
+  ['mipmap-xxhdpi', 144, 324],
+  ['mipmap-xxxhdpi', 192, 432]
+];
+
+for (const [folder, legacyPx, fgPx] of densities) {
   const dir = path.join(ANDROID_ROOT, 'app', 'src', 'main', 'res', folder);
   fs.mkdirSync(dir, { recursive: true });
-  const pngBytes = makeLauncherPng(px);
-  fs.writeFileSync(path.join(dir, 'ic_launcher.png'), pngBytes);
-  fs.writeFileSync(path.join(dir, 'ic_launcher_round.png'), pngBytes);
+  fs.writeFileSync(
+    path.join(dir, 'ic_launcher.png'),
+    encodePngRgba8(legacyPx, legacyPx, downsampleBoxRgba(srcW, srcH, squircleRgba, legacyPx, legacyPx))
+  );
+  fs.writeFileSync(
+    path.join(dir, 'ic_launcher_round.png'),
+    encodePngRgba8(legacyPx, legacyPx, downsampleBoxRgba(srcW, srcH, roundRgba, legacyPx, legacyPx))
+  );
+  fs.writeFileSync(
+    path.join(dir, 'ic_launcher_foreground.png'),
+    encodePngRgba8(fgPx, fgPx, downsampleBoxRgba(fgW, fgH, fgRgba, fgPx, fgPx))
+  );
 }
-console.log('Generated launcher PNG icons (mdpi..xxxhdpi).');
+
+// Also write a crisp 96x96 app_icon.png into assets/ for the Studio top bar!
+fs.writeFileSync(
+  path.join(assetsDir, 'app_icon.png'),
+  encodePngRgba8(96, 96, downsampleBoxRgba(srcW, srcH, squircleRgba, 96, 96))
+);
+console.log('Generated custom launcher PNG icons (mdpi..xxxhdpi + adaptive foreground + assets/app_icon.png).');

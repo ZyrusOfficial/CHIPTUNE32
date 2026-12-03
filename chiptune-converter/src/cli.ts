@@ -264,6 +264,10 @@ try {
 }
 const replacing = fs.existsSync(path.join(outDir, ctName));
 fs.writeFileSync(path.join(outDir, ctName), text.text);
+const midCopyPath = path.join(outDir, `${slug}.mid`);
+if (path.resolve(input) !== path.resolve(midCopyPath)) {
+  fs.copyFileSync(input, midCopyPath);
+}
 if (writeBin) fs.writeFileSync(path.join(outDir, `${slug}.bin`), bin.bin);
 if (writeJson) {
   const typeName = ['ON', 'OFF', 'DRUM', 'CTRL'];

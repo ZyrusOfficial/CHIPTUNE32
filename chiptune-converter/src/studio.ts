@@ -17,7 +17,15 @@ import {
   needsFourBuzzerFirmware,
   rebuildCatalog,
 } from './text';
-import { loadConfig, publishFolder, quoteArg, setupProject, wranglerCmd } from './publish';
+import {
+  loadConfig,
+  pullFolder,
+  publishFolder,
+  quoteArg,
+  setupProject,
+  tryAutoDiscoverOrRepairConfig,
+  wranglerCmd,
+} from './publish';
 import { STUDIO_HTML } from './studio_html';
 
 const CONV_ROOT = path.resolve(__dirname, '..');
@@ -161,6 +169,7 @@ interface SongMeta {
 
 interface StudioMeta {
   lastPublishedCatalogCrc?: number;
+  deletedSinceSync?: string[];
   songs: Record<string, SongMeta>;
 }
 
@@ -169,11 +178,15 @@ function loadStudioMeta(): StudioMeta {
     if (fs.existsSync(META_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(META_PATH, 'utf8').replace(/^\uFEFF/, ''));
       if (parsed && typeof parsed === 'object') {
-        return { lastPublishedCatalogCrc: parsed.lastPublishedCatalogCrc, songs: parsed.songs || {} };
+        return {
+          lastPublishedCatalogCrc: parsed.lastPublishedCatalogCrc,
+          deletedSinceSync: Array.isArray(parsed.deletedSinceSync) ? parsed.deletedSinceSync : [],
+          songs: parsed.songs || {},
+        };
       }
     }
   } catch {}
-  return { songs: {} };
+  return { deletedSinceSync: [], songs: {} };
 }
 
 function saveStudioMeta(m: StudioMeta): void {
@@ -439,14 +452,21 @@ function freshReplacementSlug(rawBase: string, oldCtFile: string): string {
   return cand;
 }
 
-function findMatchingMidiInDir(songFile: string, songTitle: string, meta: StudioMeta): string | undefined {
+function findSongMidiFullPath(outDir: string, songFile: string, songTitle: string, meta: StudioMeta): { fullPath: string; downloadName: string } | undefined {
+  const slugMid = songFile.replace(/\.ct$/, '.mid');
+  const inOut = path.join(outDir, slugMid);
   const m = meta.songs[songFile];
-  if (m?.sourceMidi && fs.existsSync(path.join(MIDI_DIR, m.sourceMidi))) return m.sourceMidi;
+  if (fs.existsSync(inOut)) {
+    return { fullPath: inOut, downloadName: m?.sourceMidi || slugMid };
+  }
+  if (m?.sourceMidi && fs.existsSync(path.join(MIDI_DIR, m.sourceMidi))) {
+    return { fullPath: path.join(MIDI_DIR, m.sourceMidi), downloadName: m.sourceMidi };
+  }
   if (!fs.existsSync(MIDI_DIR)) return undefined;
   for (const fn of fs.readdirSync(MIDI_DIR)) {
     if (!/\.(mid|midi)$/i.test(fn)) continue;
     const base = fn.replace(/(?:\.midi?)+$/i, '');
-    if (cleanTitle(base) === songTitle) return fn;
+    if (cleanTitle(base) === songTitle) return { fullPath: path.join(MIDI_DIR, fn), downloadName: fn };
   }
   return undefined;
 }
@@ -475,10 +495,12 @@ function buildStatePayload(outDir: string) {
 
   const songs = songsRaw.map((s) => {
     const sm = meta.songs[s.file] || {};
+    const hasMidi = Boolean(findSongMidiFullPath(outDir, s.file, s.title, meta));
     return {
       ...s,
       key: sm.key,
       profileId: sm.profileId,
+      hasMidi,
     };
   });
 
@@ -547,12 +569,17 @@ function convertOneBuffer(
 
   const encoded = encodeText(events, midi.duration, songTitle);
   fs.writeFileSync(path.join(outDir, ctName), encoded.text, 'utf8');
+  fs.writeFileSync(path.join(outDir, `${slug}.mid`), buf);
 
   const meta = loadStudioMeta();
   if (replaceFile && replaceFile !== ctName) {
     const oldPath = path.join(outDir, replaceFile);
     if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+    const oldMid = path.join(outDir, replaceFile.replace(/\.ct$/, '.mid'));
+    if (fs.existsSync(oldMid)) fs.unlinkSync(oldMid);
     delete meta.songs[replaceFile];
+    meta.deletedSinceSync = (meta.deletedSinceSync || []).filter((f) => f !== replaceFile);
+    if (!meta.deletedSinceSync.includes(replaceFile)) meta.deletedSinceSync.push(replaceFile);
     const repIdx = prevOrder.indexOf(replaceFile);
     if (repIdx >= 0) prevOrder[repIdx] = ctName;
     else prevOrder.push(ctName);
@@ -560,6 +587,7 @@ function convertOneBuffer(
   } else {
     rebuildCatalog(outDir, ctName);
   }
+  meta.deletedSinceSync = (meta.deletedSinceSync || []).filter((f) => f !== ctName);
 
   meta.songs[ctName] = {
     sourceMidi: path.basename(fileName).replace(/[<>:"/\\|?*]+/g, '_'),
@@ -592,6 +620,51 @@ function readBody(req: http.IncomingMessage, maxBytes = 32 * 1024 * 1024): Promi
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+async function syncPullIntoStudio(outDir: string, mode: 'merge' | 'mirror', logs: string[]) {
+  const meta = loadStudioMeta();
+  const res = await pullFolder(outDir, {
+    mode,
+    midiMirrorDir: MIDI_DIR,
+    locallyDeletedFiles: mode === 'merge' ? meta.deletedSinceSync : [],
+    secretsHeaderPath: SECRETS_PATH,
+    queryWranglerOnFailure: true,
+    log: (s) => logs.push(s),
+  });
+  if (res.code === 0) {
+    if (res.manifest) {
+      for (const ms of res.manifest.songs) {
+        meta.songs[ms.ctFile] = {
+          ...(meta.songs[ms.ctFile] || {}),
+          ...(ms.midiOriginalName ? { sourceMidi: ms.midiOriginalName } : {}),
+          ...(ms.profileId ? { profileId: ms.profileId } : {}),
+          ...(ms.key ? { key: ms.key } : {}),
+          ...(ms.leadLock !== undefined ? { leadLock: ms.leadLock } : {}),
+          ...(ms.bassLock !== undefined ? { bassLock: ms.bassLock } : {}),
+          ...(ms.melodyCov !== undefined ? { melodyCov: ms.melodyCov } : {}),
+          ...(ms.melodyNotes !== undefined ? { melodyNotes: ms.melodyNotes } : {}),
+          ...(ms.chordsPreview ? { chordsPreview: ms.chordsPreview } : {}),
+        };
+      }
+      if (Array.isArray(res.manifest.customProfiles) && res.manifest.customProfiles.length > 0) {
+        const cur = loadUserProfiles();
+        const existingIds = new Set(cur.map((p) => p.id));
+        for (const cp of res.manifest.customProfiles as ProfileDef[]) {
+          if (cp && typeof cp.id === 'string' && !existingIds.has(cp.id)) cur.push(cp);
+        }
+        saveUserProfiles(cur);
+      }
+    }
+    const catPath = path.join(outDir, 'catalog.txt');
+    const localCount = readCatalogOrdered(outDir).length;
+    if (fs.existsSync(catPath) && (mode === 'mirror' || (localCount === res.remoteSongsCount && (meta.deletedSinceSync || []).length === 0))) {
+      meta.lastPublishedCatalogCrc = crc32(fs.readFileSync(catPath));
+    }
+    if (mode === 'mirror') meta.deletedSinceSync = [];
+    saveStudioMeta(meta);
+  }
+  return res;
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown) {
@@ -662,6 +735,36 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'GET' && pathname.startsWith('/api/midi/')) {
+      const file = decodeURIComponent(pathname.slice('/api/midi/'.length));
+      if (!/^[a-z0-9_]{1,24}\.ct$/.test(file)) {
+        sendJson(res, 400, { error: 'Invalid song filename' });
+        return;
+      }
+      const fp = path.join(outDir, file);
+      if (!fs.existsSync(fp)) {
+        sendJson(res, 404, { error: 'Song file not found' });
+        return;
+      }
+      const parsed = parseCt1(fs.readFileSync(fp, 'utf8'));
+      const meta = loadStudioMeta();
+      const found = findSongMidiFullPath(outDir, file, parsed.title, meta);
+      if (!found) {
+        sendJson(res, 404, { error: 'Editable MIDI not found for this song.' });
+        return;
+      }
+      const mbuf = fs.readFileSync(found.fullPath);
+      const safeDl = found.downloadName.replace(/["\\\r\n]/g, '_');
+      res.writeHead(200, {
+        'Content-Type': 'audio/midi',
+        'Content-Length': String(mbuf.length),
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(safeDl)}"`,
+        'Cache-Control': 'no-store',
+      });
+      res.end(mbuf);
+      return;
+    }
+
     if (req.method === 'GET' && pathname.startsWith('/api/song/')) {
       const file = decodeURIComponent(pathname.slice('/api/song/'.length));
       if (!/^[a-z0-9_]{1,24}\.ct$/.test(file)) {
@@ -676,11 +779,11 @@ const server = http.createServer(async (req, res) => {
       const raw = fs.readFileSync(fp, 'utf8');
       const parsed = parseCt1(raw);
       const meta = loadStudioMeta();
-      const srcMidi = findMatchingMidiInDir(file, parsed.title, meta);
+      const srcMidi = findSongMidiFullPath(outDir, file, parsed.title, meta);
       let midiTracks: unknown[] = [];
       if (srcMidi) {
         try {
-          const buf = fs.readFileSync(path.join(MIDI_DIR, srcMidi));
+          const buf = fs.readFileSync(srcMidi.fullPath);
           const { tracks, beatTimes, keySignatures } = parseMidiBufferToTracks(buf, 0);
           const ar = arrange(tracks, { ...DEFAULTS, buzzers: 4, beatTimes, keySignatures });
           midiTracks = ar.tracks;
@@ -750,10 +853,10 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(fp)) throw new Error('Song not found in catalog');
       const hdr = parseCt1(fs.readFileSync(fp, 'utf8'));
       const meta = loadStudioMeta();
-      const srcMidi = findMatchingMidiInDir(file, hdr.title, meta);
-      if (!srcMidi) throw new Error('Original MIDI file not found in MIDI/ folder — use Swap button instead.');
-      const buf = fs.readFileSync(path.join(MIDI_DIR, srcMidi));
-      const r = convertOneBuffer(outDir, buf, srcMidi, hdr.title, file, body.options || {}, false);
+      const srcMidi = findSongMidiFullPath(outDir, file, hdr.title, meta);
+      if (!srcMidi) throw new Error('Editable MIDI file not found locally — pull from Cloud or use Swap button instead.');
+      const buf = fs.readFileSync(srcMidi.fullPath);
+      const r = convertOneBuffer(outDir, buf, srcMidi.downloadName, hdr.title, file, body.options || {}, false);
       sendJson(res, 200, r);
       return;
     }
@@ -795,7 +898,11 @@ const server = http.createServer(async (req, res) => {
         if (!/^[a-z0-9_]{1,24}\.ct$/.test(f)) continue;
         const fp = path.join(outDir, f);
         if (fs.existsSync(fp)) fs.unlinkSync(fp);
+        const mp = path.join(outDir, f.replace(/\.ct$/, '.mid'));
+        if (fs.existsSync(mp)) fs.unlinkSync(mp);
         delete meta.songs[f];
+        if (!meta.deletedSinceSync) meta.deletedSinceSync = [];
+        if (!meta.deletedSinceSync.includes(f)) meta.deletedSinceSync.push(f);
       }
       saveStudioMeta(meta);
       writeCatalogWithExactOrder(outDir, remaining);
@@ -875,6 +982,12 @@ const server = http.createServer(async (req, res) => {
       if (code !== 0) {
         throw new Error(logs.join('\n') || 'Wrangler setup failed.');
       }
+      // Automatically download existing online catalog + editable .mid files into Studio!
+      if (existing) {
+        logs.push('');
+        logs.push('Syncing existing online catalog & MIDI files into Studio...');
+        await syncPullIntoStudio(outDir, 'merge', logs);
+      }
       const cfg = loadConfig();
       sendJson(res, 200, {
         ok: true,
@@ -884,17 +997,51 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === 'POST' && pathname === '/api/publish/run') {
+    if (req.method === 'POST' && pathname === '/api/publish/pull') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const mode = body.mode === 'mirror' ? 'mirror' : 'merge';
       const logs: string[] = [];
+      const r = await syncPullIntoStudio(outDir, mode, logs);
+      sendJson(res, 200, {
+        code: r.code,
+        remoteSongsCount: r.remoteSongsCount,
+        downloadedCt: r.downloadedCt,
+        downloadedMidi: r.downloadedMidi,
+        repairedFiles: r.repairedFiles,
+        repairedBaseUrl: r.repairedBaseUrl,
+        logs: logs.join('\n'),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/publish/run') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const logs: string[] = [];
+      const preMeta = loadStudioMeta();
+      // Safe-Merge Guard: if this local folder has NEVER synced with Cloud yet, pull & merge existing online songs first
+      // so a fresh folder with 1 new song never accidentally wipes an existing 15-song online catalog!
+      if (preMeta.lastPublishedCatalogCrc === undefined && !body.forceOverwrite) {
+        logs.push('[Safe-Sync] Checking Cloud for existing songs before first publish from this folder...');
+        const pr = await syncPullIntoStudio(outDir, 'merge', logs);
+        if (pr.code === 1) {
+          sendJson(res, 200, { code: 1, logs: logs.join('\n') });
+          return;
+        }
+      }
+      const meta = loadStudioMeta();
       const code = await publishFolder(outDir, {
+        extraMidiDir: MIDI_DIR,
+        songMetaMap: meta.songs,
+        customProfiles: loadUserProfiles(),
         log: (s) => logs.push(s),
       });
       if (code === 0) {
         const catPath = path.join(outDir, 'catalog.txt');
         if (fs.existsSync(catPath)) {
-          const meta = loadStudioMeta();
-          meta.lastPublishedCatalogCrc = crc32(fs.readFileSync(catPath));
-          saveStudioMeta(meta);
+          const freshMeta = loadStudioMeta();
+          freshMeta.lastPublishedCatalogCrc = crc32(fs.readFileSync(catPath));
+          freshMeta.deletedSinceSync = [];
+          saveStudioMeta(freshMeta);
         }
       }
       sendJson(res, 200, { code, logs: logs.join('\n') });
@@ -979,4 +1126,20 @@ server.listen(port, '0.0.0.0', () => {
   console.log(`\n  CHIPTUNE32 Studio running at: ${localUrl}`);
   console.log(`  Catalog folder:               ${outDir}\n`);
   if (autoOpen) openBrowserWindow(localUrl);
+
+  // Automatic startup Cloud Pull if local catalog is empty and a Cloud config (or secrets.h BASE_URL) is available
+  if (readCatalogOrdered(outDir).length === 0) {
+    const bootLogs: string[] = [];
+    const discovered = tryAutoDiscoverOrRepairConfig(SECRETS_PATH, (s) => bootLogs.push(s), false);
+    if (discovered) {
+      console.log(`  Local catalog is empty — syncing existing songs & MIDIs from ${discovered.baseUrl} ...`);
+      syncPullIntoStudio(outDir, 'merge', bootLogs)
+        .then((r) => {
+          if (r.code === 0) {
+            console.log(`  Synced ${r.remoteSongsCount} song(s) (${r.downloadedMidi} MIDI file(s)) from Cloud.`);
+          }
+        })
+        .catch(() => {});
+    }
+  }
 });

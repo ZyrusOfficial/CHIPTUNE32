@@ -1,0 +1,2665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>CHIPTUNE32 Studio &mdash; Android Edition</title>
+<style>
+  :root {
+    /* Matte Anodized Hardware Palette (8pt spatial grid + WCAG AA contrast) */
+    --bg-chassis: #0d0f12;
+    --bg-panel: #14171d;
+    --bg-elevated: #1b1f27;
+    --bg-input: #101318;
+    --bg-hover: #232833;
+    --border-hairline: #262b36;
+    --border-strong: #363d4d;
+
+    --text-primary: #f3f5f8;
+    --text-secondary: #9ba3b4;
+    --text-muted: #687082;
+
+    /* Teenage Engineering Signal Orange CTA + Semantic Status */
+    --accent: #ff5a1f;
+    --accent-hover: #ff713d;
+    --accent-soft: rgba(255, 90, 31, 0.14);
+    --ok: #2dd4bf;
+    --warn: #fbbf24;
+    --danger: #f87171;
+
+    /* Semantic 4-Buzzer Channel Colors */
+    --v1: #ff6b2c; /* Buzzer 1: Lead Melody + Relay */
+    --v2: #38bdf8; /* Buzzer 2: Bass Anchor */
+    --v3: #a78bfa; /* Buzzer 3: Counter / Tenor */
+    --v4: #34d399; /* Buzzer 4: Alto Harmony + Drums */
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --font-sans: Inter, Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "Roboto Mono", "SF Mono", Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-chassis);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior-y: none;
+    min-height: 100%;
+  }
+
+  button, input, select {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+    touch-action: manipulation;
+  }
+
+  .tabular { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+
+  /* Sticky Top Hardware Bar (Optimized for 360dp vivo Y18 width) */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-hairline);
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .brand-led {
+    width: 9px;
+    height: 9px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(255, 90, 31, 0.8);
+  }
+  .brand-title {
+    font-weight: 700;
+    font-size: 13.5px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .brand-sub {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-hairline);
+    white-space: nowrap;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .sync-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-hairline);
+    cursor: pointer;
+    min-height: 34px;
+  }
+  .sync-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .sync-pill.synced .sync-dot { background: var(--ok); box-shadow: 0 0 8px rgba(45, 212, 191, 0.6); }
+  .sync-pill.dirty .sync-dot { background: var(--warn); box-shadow: 0 0 8px rgba(251, 191, 36, 0.6); }
+
+  /* Tactile Hardware Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .btn:active:not(:disabled) { transform: translateY(1px); background: var(--bg-hover); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn-primary:active:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-sm { min-height: 34px; padding: 5px 9px; font-size: 12px; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
+  .btn-danger { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); }
+  .btn-danger:active:not(:disabled) { background: rgba(248, 113, 113, 0.2); border-color: var(--danger); color: var(--danger); }
+
+  /* Responsive Workspace: Tabbed Single-Pane on vivo Y18 Portrait (<920px), Multi-Column on Wide Landscape/Tablet */
+  .workspace {
+    padding: 12px 12px 136px;
+    max-width: 1440px;
+    margin: 0 auto;
+  }
+  @media (max-width: 919px) {
+    .brand-sub-top { display: none; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+  }
+  @media (min-width: 920px) {
+    .workspace {
+      display: grid;
+      grid-template-columns: 350px minmax(380px, 1fr) 380px;
+      gap: 14px;
+      padding: 16px 18px 32px;
+      align-items: start;
+    }
+    .tab-pane { display: block !important; }
+    .col-cloud { grid-column: 1 / -1; }
+    .bottom-dock { display: none !important; }
+  }
+
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .panel + .panel { margin-top: 12px; }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border-hairline);
+    background: rgba(255, 255, 255, 0.014);
+  }
+  .panel-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .panel-body { padding: 14px; }
+
+  /* MIDI Tap Picker Zone */
+  .dropzone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: 20px 14px;
+    text-align: center;
+    background: var(--bg-input);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .dropzone:active, .dropzone.dragover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .dropzone-title { font-weight: 600; font-size: 14px; color: var(--text-primary); }
+  .dropzone-sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+
+  .queue-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .queue-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+  }
+  .queue-item input {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-input);
+    border: 1px solid var(--border-hairline);
+    border-radius: 5px;
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+
+  .section-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 14px 0 8px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+  }
+
+  /* Arrangement Profile Cards */
+  .profile-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 350px) {
+    .profile-grid { grid-template-columns: 1fr; }
+  }
+  .profile-card {
+    text-align: left;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-input);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .profile-card.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .profile-name {
+    font-weight: 600;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .badge-rec {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 90, 31, 0.22);
+    color: #ff946e;
+  }
+  .profile-desc { font-size: 11px; color: var(--text-secondary); line-height: 1.35; }
+
+  /* Progressive Disclosure Rack */
+  .disclosure-btn {
+    width: 100%;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .adv-body {
+    display: none;
+    margin-top: 10px;
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-hairline);
+    background: rgba(0, 0, 0, 0.2);
+  }
+  .adv-body.open { display: block; }
+
+  .field-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 400px) {
+    .field-row.stack-xs { grid-template-columns: 1fr; }
+  }
+  .field label {
+    display: block;
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+  }
+  .field input, .field select {
+    width: 100%;
+    min-height: 38px;
+    padding: 7px 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    color: var(--text-primary);
+  }
+
+  .mix-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin: 6px 0 12px;
+  }
+  .mix-strip {
+    background: var(--bg-input);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .mix-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; }
+  .mix-strip input[type="range"] { width: 100%; margin: 8px 0 4px; accent-color: var(--accent); }
+  .mix-val { font-family: var(--font-mono); font-size: 11.5px; }
+
+  .toggle-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-primary);
+    cursor: pointer;
+    min-height: 34px;
+  }
+  .chk input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); flex-shrink: 0; }
+
+  /* Song Catalog Toolbar & Touch-Friendly Cards */
+  .lib-toolbar {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .search-input {
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+  }
+  .slot-meter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .slot-bar {
+    flex: 1;
+    height: 6px;
+    background: var(--bg-input);
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border-hairline);
+  }
+  .slot-fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+
+  .song-list { display: flex; flex-direction: column; }
+  .song-row {
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: transparent;
+  }
+  .song-row.selected { background: rgba(255, 90, 31, 0.08); border-left: 3px solid var(--accent); padding-left: 9px; }
+  .song-row.playing { background: rgba(45, 212, 191, 0.08); }
+  .song-row-top {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .song-row-top input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
+  .slot-num {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    min-width: 30px;
+  }
+  .song-main { flex: 1; min-width: 0; cursor: pointer; }
+  .song-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--text-primary);
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .song-sub {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 2px;
+  }
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding-left: 27px;
+  }
+
+  /* Hardware OLED & Piano Roll Monitor */
+  .oled-bezel {
+    background: #06080b;
+    border: 2px solid #252b37;
+    border-radius: var(--radius-md);
+    padding: 12px;
+    box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.85);
+  }
+  .oled-canvas {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 1;
+    image-rendering: pixelated;
+    display: block;
+    background: #04080e;
+    border-radius: 4px;
+  }
+  .oled-caption {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 7px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+
+  .roll-canvas {
+    width: 100%;
+    height: 188px;
+    display: block;
+    background: #090b0f;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    touch-action: none;
+    cursor: pointer;
+  }
+  .transport {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 10px;
+  }
+  .time-readout {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+
+  .buzzer-strips {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin-top: 12px;
+  }
+  @media (min-width: 520px) {
+    .buzzer-strips { grid-template-columns: repeat(4, 1fr); }
+  }
+  .bz-card {
+    padding: 9px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+  }
+  .bz-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .bz-meter {
+    height: 5px;
+    background: #0b0d11;
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 7px 0;
+  }
+  .bz-meter-fill { height: 100%; width: 0%; transition: width 0.06s linear; }
+  .bz-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .bz-btns button {
+    min-height: 32px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 700;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-panel);
+    cursor: pointer;
+  }
+  .bz-btns button.muted { background: rgba(248, 113, 113, 0.22); border-color: var(--danger); color: var(--danger); }
+  .bz-btns button.solo { background: rgba(251, 191, 36, 0.22); border-color: var(--warn); color: var(--warn); }
+
+  .telemetry-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .stat-box {
+    padding: 8px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+  }
+  .stat-k { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat-v { font-size: 12.5px; font-weight: 700; margin-top: 2px; font-family: var(--font-mono); word-break: break-word; }
+
+  /* Cloud Sync Panel */
+  .log-box {
+    background: #080a0d;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+    padding: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #cbd5e1;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .proj-chip {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .proj-chip:active { border-color: var(--accent); background: var(--accent-soft); }
+
+  /* Bottom Thumb-Zone Dock (Mini-Transport + 4-Tab Bar for vivo Y18) */
+  .bottom-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border-strong);
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.55);
+  }
+  .mini-player {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    background: #10141b;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+  .mini-player.visible { display: flex; }
+  .mini-info { min-width: 0; flex: 1; cursor: pointer; }
+  .mini-title {
+    font-weight: 600;
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mini-time { font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+
+  .tab-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    min-height: 56px;
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    position: relative;
+  }
+  .tab-btn.active {
+    color: var(--accent);
+    background: rgba(255, 90, 31, 0.07);
+  }
+  .tab-btn.active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 18%;
+    right: 18%;
+    height: 2.5px;
+    border-radius: 0 0 3px 3px;
+    background: var(--accent);
+  }
+  .tab-ico { font-size: 15px; line-height: 1; }
+  .tab-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-hairline);
+    color: var(--text-primary);
+  }
+
+  .empty-state {
+    padding: 36px 18px;
+    text-align: center;
+    color: var(--text-secondary);
+  }
+  .toast {
+    position: fixed;
+    bottom: 122px;
+    left: 14px;
+    right: 14px;
+    max-width: 420px;
+    margin: 0 auto;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+    font-size: 12.5px;
+    z-index: 90;
+    display: none;
+    text-align: center;
+  }
+  @media (min-width: 920px) {
+    .toast { bottom: 20px; left: auto; right: 20px; text-align: left; }
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-led"></span>
+    <span class="brand-title">CHIPTUNE32</span>
+    <span class="brand-sub brand-sub-top">ANDROID STUDIO &middot; ENGINE 4</span>
+  </div>
+  <div class="topbar-right">
+    <button type="button" id="syncPill" class="sync-pill" title="Open Cloudflare Pages Upload &amp; Sync">
+      <span class="sync-dot"></span>
+      <span id="syncText">Cloud Setup</span>
+    </button>
+    <button type="button" class="btn btn-sm" id="btnPullTop" title="Pull songs &amp; MIDIs from Cloudflare Pages">&darr; Pull</button>
+    <button type="button" class="btn btn-sm btn-primary" id="btnPublishTop" title="Upload catalog &amp; MIDIs to Cloudflare Pages">&#9729; Upload</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- TAB 1 / LEFT COLUMN: CONVERT MIDI SONGS -->
+  <section class="tab-pane active col-convert" data-pane="convert">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">1 &middot; Convert MIDI to 4-Buzzer .ct</div>
+        <span class="brand-sub" id="engineBadge">ENGINE 4</span>
+      </div>
+      <div class="panel-body">
+        <div id="replaceBanner" style="display:none; margin-bottom:10px; padding:9px 11px; border-radius:6px; background:rgba(56,189,248,0.14); border:1px solid #38bdf8; font-size:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span><strong>Swapping Slot:</strong> <span id="replaceTargetLabel"></span></span>
+            <button type="button" class="btn btn-sm" id="btnCancelReplace">Cancel</button>
+          </div>
+          <div style="font-size:11px; color:var(--text-secondary); margin-top:3px;">Pick a .mid file below to replace this slot in-place with automatic cache-busting.</div>
+        </div>
+
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="fileInput" accept=".mid,.midi,audio/midi,audio/x-midi" multiple style="display:none" />
+          <div class="dropzone-title">Tap to select .mid / .midi files</div>
+          <div class="dropzone-sub">Batch-import 1 to 96 songs &middot; CJK &amp; long titles supported</div>
+        </div>
+
+        <div id="queueList" class="queue-list"></div>
+
+        <div class="section-label">
+          <span>2 &middot; Arrangement Profile</span>
+          <button type="button" class="btn btn-sm btn-ghost" id="btnSaveProfile">+ Save Custom</button>
+        </div>
+        <div id="profileGrid" class="profile-grid"></div>
+
+        <button class="disclosure-btn" id="btnToggleAdv" type="button">
+          <span>Advanced Studio Rack (Tracks, Mix, Shapes, Arp)</span>
+          <span id="advChevron">&#9662;</span>
+        </button>
+
+        <div class="adv-body" id="advBody">
+          <div class="field-row">
+            <div class="field">
+              <label>Buzzer Mode</label>
+              <select id="optBuzzers">
+                <option value="4">4 Buzzers (Full SATB + Drums)</option>
+                <option value="3">3 Buzzers (Legacy 3-Voice)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Quantize Grid</label>
+              <select id="optQuantize">
+                <option value="0">Off (Natural Timing)</option>
+                <option value="16">1/16 Note Grid</option>
+                <option value="32">1/32 Note Grid</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-row stack-xs" id="trackOverrideRow">
+            <div class="field">
+              <label>Melody Track (--lead)</label>
+              <select id="optLead"><option value="">Auto (Konzertmeister AI)</option></select>
+            </div>
+            <div class="field">
+              <label>Bass Track (--bass)</label>
+              <select id="optBass"><option value="">Auto (Lowest Split/Bass)</option></select>
+            </div>
+          </div>
+
+          <label style="font-size:11px; color:var(--text-secondary); display:block;">4-Tier Channel Loudness Mix (1&ndash;15)</label>
+          <div class="mix-grid">
+            <div class="mix-strip">
+              <div class="mix-lbl" style="color:var(--v1)">Lead</div>
+              <input type="range" min="1" max="15" value="15" id="mix0" />
+              <div class="mix-val" id="mixVal0">15</div>
+            </div>
+            <div class="mix-strip">
+              <div class="mix-lbl" style="color:var(--v2)">Bass</div>
+              <input type="range" min="1" max="15" value="13" id="mix1" />
+              <div class="mix-val" id="mixVal1">13</div>
+            </div>
+            <div class="mix-strip">
+              <div class="mix-lbl" style="color:var(--v3)">Counter</div>
+              <input type="range" min="1" max="15" value="10" id="mix2" />
+              <div class="mix-val" id="mixVal2">10</div>
+            </div>
+            <div class="mix-strip">
+              <div class="mix-lbl" style="color:var(--v4)">Chords</div>
+              <input type="range" min="1" max="15" value="8" id="mix3" />
+              <div class="mix-val" id="mixVal3">8</div>
+            </div>
+          </div>
+
+          <div class="toggle-grid">
+            <label class="chk"><input type="checkbox" id="optShapes" checked /> Shapes (~a/~p)</label>
+            <label class="chk"><input type="checkbox" id="optVibrato" checked /> Vibrato (~v)</label>
+            <label class="chk"><input type="checkbox" id="optDrums" checked /> Drums</label>
+            <label class="chk"><input type="checkbox" id="optArp" checked /> Overflow Arp</label>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label>Arp Pattern</label>
+              <select id="optArpPattern">
+                <option value="updown">Up-Down Shimmer</option>
+                <option value="up">Rising Up</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Arp Step (ms) / Notes</label>
+              <div style="display:flex; gap:6px;">
+                <input type="number" id="optArpStep" min="18" max="80" value="33" />
+                <input type="number" id="optArpNotes" min="2" max="5" value="3" />
+              </div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label>Lead MIDI Range</label>
+              <input type="text" id="optLeadRange" value="60-96" class="tabular" />
+            </div>
+            <div class="field">
+              <label>Bass MIDI Range</label>
+              <input type="text" id="optBassRange" value="45-64" class="tabular" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-top:4px;">
+            <label style="display:flex; justify-content:space-between;">
+              <span>Buzzer Sweep Curve (response.json)</span>
+              <span id="respStatus" class="tabular" style="color:var(--text-muted)">Not loaded</span>
+            </label>
+            <div style="display:flex; gap:6px;">
+              <input type="file" id="respInput" accept=".json,application/json" style="display:none" />
+              <button class="btn btn-sm" type="button" id="btnLoadResp">Load response.json</button>
+              <button class="btn btn-sm btn-ghost" type="button" id="btnClearResp">Clear</button>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" id="btnConvertQueue" type="button" style="width:100%; margin-top:14px; min-height:44px;" disabled>
+          Convert &amp; Add to Catalog
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2 / CENTER COLUMN: SONG CATALOG MANAGER -->
+  <section class="tab-pane col-library" data-pane="catalog">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Song Catalog (#1&ndash;#96)</div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-sm" id="btnExportCatalog" title="Save catalog.txt to phone">Export catalog.txt</button>
+          <button type="button" class="btn btn-sm btn-danger" id="btnDeleteSelected" style="display:none">Delete</button>
+        </div>
+      </div>
+
+      <div class="lib-toolbar">
+        <input type="search" id="searchBox" class="search-input" placeholder="Search title, key, or filename..." />
+        <div class="slot-meter tabular">
+          <span id="slotCountText">0 / 96 slots</span>
+          <div class="slot-bar"><div class="slot-fill" id="slotBarFill" style="width:0%"></div></div>
+          <span id="totalSizeText" style="color:var(--text-muted)">0 KB</span>
+        </div>
+      </div>
+
+      <div id="songList" class="song-list"></div>
+    </div>
+  </section>
+
+  <!-- TAB 3 / RIGHT COLUMN: 4-BUZZER SYNTH & OLED MONITOR -->
+  <section class="tab-pane col-monitor" data-pane="monitor">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">0.91&quot; OLED &amp; 4-Buzzer Synth</div>
+        <span id="previewBadge" class="brand-sub">IDLE</span>
+      </div>
+      <div class="panel-body">
+        <div class="oled-bezel">
+          <canvas id="oledCanvas" width="128" height="32" class="oled-canvas"></canvas>
+          <div class="oled-caption">
+            <span>128&times;32 PIXEL-EXACT 5&times;7 FONT</span>
+            <span id="oledTitleBytes">0 / 47 B</span>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <canvas id="rollCanvas" width="700" height="236" class="roll-canvas" title="Tap or drag to scrub timeline"></canvas>
+          <div class="transport">
+            <button type="button" class="btn btn-primary btn-sm" id="btnPlayPause" disabled>&#9654; Play 4-Buzzer</button>
+            <button type="button" class="btn btn-sm" id="btnStop" disabled>&#9632; Stop</button>
+            <button type="button" class="btn btn-sm" id="btnReconvertCur" disabled title="Re-convert using current Convert tab settings">&#8635; Re-Apply Profile</button>
+            <span class="time-readout" id="timeReadout">0:00 / 0:00</span>
+          </div>
+        </div>
+
+        <div class="buzzer-strips">
+          <div class="bz-card">
+            <div class="bz-top"><span style="color:var(--v1)">B1 LEAD</span><span class="tabular" id="bzNote0">--</span></div>
+            <div class="bz-meter"><div class="bz-meter-fill" id="bzFill0" style="background:var(--v1)"></div></div>
+            <div class="bz-btns">
+              <button type="button" data-mute="0">M</button>
+              <button type="button" data-solo="0">S</button>
+            </div>
+          </div>
+          <div class="bz-card">
+            <div class="bz-top"><span style="color:var(--v2)">B2 BASS</span><span class="tabular" id="bzNote1">--</span></div>
+            <div class="bz-meter"><div class="bz-meter-fill" id="bzFill1" style="background:var(--v2)"></div></div>
+            <div class="bz-btns">
+              <button type="button" data-mute="1">M</button>
+              <button type="button" data-solo="1">S</button>
+            </div>
+          </div>
+          <div class="bz-card">
+            <div class="bz-top"><span style="color:var(--v3)">B3 CNTR</span><span class="tabular" id="bzNote2">--</span></div>
+            <div class="bz-meter"><div class="bz-meter-fill" id="bzFill2" style="background:var(--v3)"></div></div>
+            <div class="bz-btns">
+              <button type="button" data-mute="2">M</button>
+              <button type="button" data-solo="2">S</button>
+            </div>
+          </div>
+          <div class="bz-card">
+            <div class="bz-top"><span style="color:var(--v4)">B4 HARM</span><span class="tabular" id="bzNote3">--</span></div>
+            <div class="bz-meter"><div class="bz-meter-fill" id="bzFill3" style="background:var(--v4)"></div></div>
+            <div class="bz-btns">
+              <button type="button" data-mute="3">M</button>
+              <button type="button" data-solo="3">S</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Arrangement Quality Telemetry</div>
+        <span id="telProfileTag" class="brand-sub">--</span>
+      </div>
+      <div class="panel-body">
+        <div class="telemetry-grid">
+          <div class="stat-box"><div class="stat-k">Detected Key</div><div class="stat-v" id="stKey">--</div></div>
+          <div class="stat-box"><div class="stat-k">Stream Lock (B1/B2)</div><div class="stat-v" id="stLock">--</div></div>
+          <div class="stat-box"><div class="stat-k">Melody Coverage</div><div class="stat-v" id="stCov">--</div></div>
+          <div class="stat-box"><div class="stat-k">Events &amp; Size</div><div class="stat-v" id="stSize">--</div></div>
+        </div>
+        <div id="telChords" style="margin-top:10px; font-size:11.5px; color:var(--text-secondary); font-family:var(--font-mono);">
+          Select any song in the Catalog tab to audition its 4-buzzer waveform and inspect its arrangement.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: CLOUDFLARE PAGES DIRECT UPLOAD & PULL SYNC (NO ESP32 FLASHING / SECRETS.H) -->
+  <section class="tab-pane col-cloud" data-pane="cloud">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Cloudflare Pages Upload &amp; Sync</div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-sm" id="btnCopyBaseUrl">Copy URL</button>
+          <button type="button" class="btn btn-sm" id="btnOpenLiveSite">Open Site</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-input); border:1px solid var(--border-hairline); font-size:12px; color:var(--text-secondary); margin-bottom:12px;">
+          <strong style="color:var(--text-primary);">Two-way Cloud Sync (.ct + editable .mid):</strong>
+          Pulling songs works immediately with just your Project Name or <span class="tabular">.pages.dev</span> URL. To upload directly from Android, paste a Cloudflare API Token (<span class="tabular">Account &rarr; Cloudflare Pages &rarr; Edit</span>).
+        </div>
+
+        <div class="section-label" style="margin-top:4px;">
+          <span>1 &middot; Cloudflare Pages Project &amp; Live URL</span>
+        </div>
+        <div class="field-row stack-xs">
+          <div class="field">
+            <label>Pages Project Name</label>
+            <input type="text" id="cfgProject" placeholder="chiptune-natividad-4821" class="tabular" autocapitalize="none" autocorrect="off" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label>Live Pages URL (auto-filled or custom)</label>
+            <input type="text" id="cfgUrl" placeholder="https://chiptune-natividad-4821.pages.dev/" class="tabular" autocapitalize="none" autocorrect="off" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="section-label">
+          <span>2 &middot; Direct Upload API Token (Required Only for Upload)</span>
+          <button type="button" class="btn btn-sm btn-ghost" id="btnOpenCfTokens">Get Token &nearr;</button>
+        </div>
+        <div class="field-row stack-xs">
+          <div class="field">
+            <label>Cloudflare API Token (<span id="savedTokenHint" class="tabular" style="color:var(--ok)">not saved yet</span>)</label>
+            <div style="display:flex; gap:6px;">
+              <input type="password" id="cfgToken" placeholder="Paste API Token (Pages:Edit)" class="tabular" autocapitalize="none" autocorrect="off" spellcheck="false" />
+              <button type="button" class="btn btn-sm" id="btnToggleTokenVis">Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Account ID (auto-detected on Verify, or paste URL/ID)</label>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="cfgAccountId" placeholder="Auto-detect via Verify" class="tabular" autocapitalize="none" autocorrect="off" spellcheck="false" />
+              <button type="button" class="btn btn-sm" id="btnVerifyToken">Verify</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="discoveredProjectsWrap" style="display:none; margin-bottom:12px;">
+          <div style="font-size:11px; color:var(--text-secondary);">Tap an existing Pages project on your account:</div>
+          <div id="discoveredProjects" class="chip-row"></div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
+          <label class="chk" style="flex:1; min-width:210px;">
+            <input type="checkbox" id="cfgExisting" checked /> Project already exists (skip create)
+          </label>
+          <button type="button" class="btn" id="btnSaveCloudCfg">Save Cloud Settings</button>
+        </div>
+
+        <div class="section-label">
+          <span>3 &middot; Sync &amp; Deploy Actions</span>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+          <button type="button" class="btn" id="btnPullMerge">&darr; Pull &amp; Merge</button>
+          <button type="button" class="btn" id="btnPullMirror">Mirror Cloud</button>
+        </div>
+        <button type="button" class="btn btn-primary" id="btnPublishMain" style="width:100%; min-height:44px; margin-bottom:12px;">
+          &#9729; Publish Library to Cloudflare Pages
+        </button>
+
+        <div id="pubLog" class="log-box">Ready. Enter your Pages project name to pull existing songs, or add a Cloudflare Pages API Token to publish directly from your phone.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- MOBILE THUMB-ZONE BOTTOM DOCK (vivo Y18 20:9 Display) -->
+<nav class="bottom-dock" aria-label="Studio Navigation">
+  <div class="mini-player" id="miniPlayer">
+    <div class="mini-info" id="miniInfoTap">
+      <div class="mini-title" id="miniTitle">No song selected</div>
+      <div class="mini-time" id="miniTime">0:00 / 0:00</div>
+    </div>
+    <button type="button" class="btn btn-sm btn-primary" id="btnMiniPlay">&#9654;</button>
+    <button type="button" class="btn btn-sm" id="btnMiniStop">&#9632;</button>
+  </div>
+  <div class="tab-bar">
+    <button type="button" class="tab-btn active" data-tab="convert">
+      <span class="tab-ico">&#9835;</span>
+      <span>Convert <span class="tab-badge" id="badgeQueue" style="display:none">0</span></span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="catalog">
+      <span class="tab-ico">&#9776;</span>
+      <span>Catalog <span class="tab-badge" id="badgeCatalog">0</span></span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="monitor">
+      <span class="tab-ico">&#9654;</span>
+      <span>Monitor</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="cloud">
+      <span class="tab-ico">&#9729;</span>
+      <span>Cloud</span>
+    </button>
+  </div>
+</nav>
+
+<div id="toast" class="toast"></div>
+
+<script src="studio_bundle.js"></script>
+<script>
+(() => {
+  "use strict";
+  const Engine = window.ChiptuneEngine;
+  const Native = window.AndroidBridge || null;
+
+  // Exact 5x7 ASCII Font from esp32_player/font5x7.h for Pixel-Accurate OLED Simulation
+  const FONT5X7 = [
+    0x00,0x00,0x00,0x00,0x00, 0x00,0x00,0x5F,0x00,0x00, 0x00,0x07,0x00,0x07,0x00, 0x14,0x7F,0x14,0x7F,0x14, 0x24,0x2A,0x7F,0x2A,0x12,
+    0x23,0x13,0x08,0x64,0x62, 0x36,0x49,0x56,0x20,0x50, 0x00,0x08,0x07,0x03,0x00, 0x00,0x1C,0x22,0x41,0x00, 0x00,0x41,0x22,0x1C,0x00,
+    0x2A,0x1C,0x7F,0x1C,0x2A, 0x08,0x08,0x3E,0x08,0x08, 0x00,0x80,0x70,0x30,0x00, 0x08,0x08,0x08,0x08,0x08, 0x00,0x00,0x60,0x60,0x00,
+    0x20,0x10,0x08,0x04,0x02, 0x3E,0x51,0x49,0x45,0x3E, 0x00,0x42,0x7F,0x40,0x00, 0x72,0x49,0x49,0x49,0x46, 0x21,0x41,0x49,0x4D,0x33,
+    0x18,0x14,0x12,0x7F,0x10, 0x27,0x45,0x45,0x45,0x39, 0x3C,0x4A,0x49,0x49,0x31, 0x41,0x21,0x11,0x09,0x07, 0x36,0x49,0x49,0x49,0x36,
+    0x46,0x49,0x49,0x29,0x1E, 0x00,0x00,0x14,0x00,0x00, 0x00,0x40,0x34,0x00,0x00, 0x00,0x08,0x14,0x22,0x41, 0x14,0x14,0x14,0x14,0x14,
+    0x00,0x41,0x22,0x14,0x08, 0x02,0x01,0x59,0x09,0x06, 0x3E,0x41,0x5D,0x59,0x4E, 0x7C,0x12,0x11,0x12,0x7C, 0x7F,0x49,0x49,0x49,0x36,
+    0x3E,0x41,0x41,0x41,0x22, 0x7F,0x41,0x41,0x41,0x3E, 0x7F,0x49,0x49,0x49,0x41, 0x7F,0x09,0x09,0x09,0x01, 0x3E,0x41,0x41,0x51,0x73,
+    0x7F,0x08,0x08,0x08,0x7F, 0x00,0x41,0x7F,0x41,0x00, 0x20,0x40,0x41,0x3F,0x01, 0x7F,0x08,0x14,0x22,0x41, 0x7F,0x40,0x40,0x40,0x40,
+    0x7F,0x02,0x1C,0x02,0x7F, 0x7F,0x04,0x08,0x10,0x7F, 0x3E,0x41,0x41,0x41,0x3E, 0x7F,0x09,0x09,0x09,0x06, 0x3E,0x41,0x51,0x21,0x5E,
+    0x7F,0x09,0x19,0x29,0x46, 0x26,0x49,0x49,0x49,0x32, 0x03,0x01,0x7F,0x01,0x03, 0x3F,0x40,0x40,0x40,0x3F, 0x1F,0x20,0x40,0x20,0x1F,
+    0x3F,0x40,0x38,0x40,0x3F, 0x63,0x14,0x08,0x14,0x63, 0x03,0x04,0x78,0x04,0x03, 0x61,0x59,0x49,0x4D,0x43, 0x00,0x7F,0x41,0x41,0x41,
+    0x02,0x04,0x08,0x10,0x20, 0x00,0x41,0x41,0x41,0x7F, 0x04,0x02,0x01,0x02,0x04, 0x40,0x40,0x40,0x40,0x40, 0x00,0x03,0x07,0x08,0x00,
+    0x20,0x54,0x54,0x78,0x40, 0x7F,0x28,0x44,0x44,0x38, 0x38,0x44,0x44,0x44,0x28, 0x38,0x44,0x44,0x28,0x7F, 0x38,0x54,0x54,0x54,0x18,
+    0x00,0x08,0x7E,0x09,0x02, 0x18,0xA4,0xA4,0x9C,0x78, 0x7F,0x08,0x04,0x04,0x78, 0x00,0x44,0x7D,0x40,0x00, 0x20,0x40,0x40,0x3D,0x00,
+    0x7F,0x10,0x28,0x44,0x00, 0x00,0x41,0x7F,0x40,0x00, 0x7C,0x04,0x78,0x04,0x78, 0x7C,0x08,0x04,0x04,0x78, 0x38,0x44,0x44,0x44,0x38,
+    0xFC,0x18,0x24,0x24,0x18, 0x18,0x24,0x24,0x18,0xFC, 0x7C,0x08,0x04,0x04,0x08, 0x48,0x54,0x54,0x54,0x24, 0x04,0x04,0x3F,0x44,0x24,
+    0x3C,0x40,0x40,0x20,0x7C, 0x1C,0x20,0x40,0x20,0x1C, 0x3C,0x40,0x30,0x40,0x3C, 0x44,0x28,0x10,0x28,0x44, 0x4C,0x90,0x90,0x90,0x7C,
+    0x44,0x64,0x54,0x4C,0x44, 0x00,0x08,0x36,0x41,0x00, 0x00,0x00,0x77,0x00,0x00, 0x00,0x41,0x36,0x08,0x00, 0x02,0x01,0x02,0x04,0x02
+  ];
+  const VOICE_COLORS = ["#ff6b2c", "#38bdf8", "#a78bfa", "#34d399"];
+  const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+  const PULSE_W = [80,80,98,116,135,154,173,194,215,237,261,288,317,351,395,500];
+
+  let activeTab = "convert";
+  let appState = {
+    songs: [],
+    profiles: Engine.BUILTIN_PROFILES.slice(),
+    publishConfig: null,
+    syncState: "unconfigured",
+    hasResponseCurve: false,
+    responseCurve: null
+  };
+  let activeProfileId = "studio_4bz";
+  let uploadQueue = []; // { fileName, base64, title }
+  let replaceTarget = null; // { file, title, slot }
+  let checkedFiles = new Set();
+  let selectedSongFile = null;
+  let loadedSongData = null; // { file, size, title, lengthMs, eventCount, voices, drums, meta, hasSourceMidi, midiBase64, midiTracks }
+  let oledSinceMs = performance.now();
+  let cloudBusy = false;
+
+  // Fallback in-memory storage when running outside Android APK (e.g. desktop browser / DOM test harness)
+  const webFallbackStore = {
+    songs: [], // { file, title, ctText, midiBase64, meta }
+    userProfiles: [],
+    responseCurve: null,
+    publishConfig: null
+  };
+
+  // ---- WebAudio 4-Buzzer Hardware Synthesizer ----
+  let audioCtx = null;
+  let noiseBuffer = null;
+  let playing = false;
+  let playStartCtxTime = 0;
+  let playOffsetMs = 0;
+  let schedTimer = null;
+  let activeNodes = [];
+  let schedCursor = [0, 0, 0, 0];
+  let schedDrumCursor = 0;
+  const muted = [false, false, false, false];
+  const soloed = [false, false, false, false];
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function toast(msg, ms = 3200) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove("show"), ms);
+  }
+
+  function fmtClock(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.min(99, Math.floor(s / 60));
+    return m + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function midiName(m) {
+    return NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+  }
+
+  function isVoiceAudible(v) {
+    const anySolo = soloed.some(Boolean);
+    if (anySolo) return soloed[v];
+    return !muted[v];
+  }
+
+  // ---- Tab Navigation & Android Back Button ----
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll(".tab-pane").forEach((el) => {
+      el.classList.toggle("active", el.getAttribute("data-pane") === tab);
+    });
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-tab") === tab);
+    });
+    updateMiniPlayerVisibility();
+    if (tab === "monitor" && loadedSongData) {
+      drawPianoRoll(currentSongMs());
+    }
+  }
+
+  function updateMiniPlayerVisibility() {
+    const mp = document.getElementById("miniPlayer");
+    const show = Boolean(loadedSongData) && activeTab !== "monitor";
+    mp.classList.toggle("visible", show);
+    if (loadedSongData) {
+      document.getElementById("miniTitle").textContent = loadedSongData.title;
+      document.getElementById("btnMiniPlay").innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
+    }
+  }
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
+  });
+  document.getElementById("miniInfoTap").addEventListener("click", () => switchTab("monitor"));
+  document.getElementById("btnMiniPlay").addEventListener("click", () => {
+    if (!loadedSongData) return;
+    if (playing) pausePlayback();
+    else startPlayback(playOffsetMs >= loadedSongData.lengthMs ? 0 : playOffsetMs);
+  });
+  document.getElementById("btnMiniStop").addEventListener("click", () => stopPlayback());
+
+  window.__handleAndroidBack = function() {
+    if (replaceTarget) {
+      cancelReplaceMode();
+      return true;
+    }
+    if (window.innerWidth < 920 && activeTab !== "catalog" && appState.songs.length > 0) {
+      switchTab("catalog");
+      return true;
+    }
+    return false;
+  };
+
+  window.__onAndroidLifecycle = function(state) {
+    if (state === "pause" && playing) {
+      pausePlayback();
+    }
+  };
+
+  // ---- Async Bridge Callbacks from Java MainActivity / StudioBridge ----
+  const pendingCloudCalls = new Map();
+  let reqSeq = 1;
+
+  function callNativeCloudAsync(invoker, onLog) {
+    const reqId = "req_" + (reqSeq++) + "_" + Date.now();
+    return new Promise((resolve) => {
+      pendingCloudCalls.set(reqId, { resolve, onLog });
+      invoker(reqId);
+    });
+  }
+
+  window.__onAndroidEvent = function(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === "midiPicked") {
+      if (ev.error) {
+        toast(ev.error);
+        return;
+      }
+      const files = Array.isArray(ev.files) ? ev.files : [];
+      const skipped = Array.isArray(ev.skipped) ? ev.skipped : [];
+      if (ev.openedExternally) switchTab("convert");
+      ingestPickedMidiItems(files);
+      if (skipped.length > 0) {
+        toast("Skipped non-MIDI: " + skipped[0]);
+      }
+    } else if (ev.type === "responseLoaded") {
+      if (ev.ok) {
+        toast("Loaded buzzer curve: " + (ev.fileName || "response.json"));
+        refreshState(true);
+      } else {
+        toast("Invalid response.json: " + (ev.error || "parse error"));
+      }
+    } else if (ev.type === "exportDone") {
+      if (ev.ok) toast("Saved " + (ev.fileName || "file"));
+      else if (ev.error) toast("Export error: " + ev.error);
+    } else if (ev.type === "cloudLog") {
+      const entry = pendingCloudCalls.get(ev.reqId);
+      if (entry && entry.onLog) entry.onLog(ev.line);
+    } else if (ev.type === "cloudDone") {
+      const entry = pendingCloudCalls.get(ev.reqId);
+      if (entry) {
+        pendingCloudCalls.delete(ev.reqId);
+        entry.resolve(ev.result || { ok: false, error: "Empty response" });
+      }
+    }
+  };
+
+  // ---- Storage Adapter (Native AndroidBridge + Browser Fallback) ----
+  function hostGetState() {
+    if (Native) {
+      const res = JSON.parse(Native.getStateJson(JSON.stringify(Engine.BUILTIN_PROFILES)));
+      if (!res.ok) throw new Error(res.error || "Failed loading state");
+      return res;
+    }
+    const enc = new TextEncoder();
+    return {
+      songs: webFallbackStore.songs.map((s, i) => {
+        const bytes = enc.encode(s.ctText);
+        const parsed = Engine.parseCt1(s.ctText);
+        return {
+          slot: i + 1,
+          file: s.file,
+          size: bytes.length,
+          crcHex: Engine.crc32(bytes).toString(16).padStart(8, "0"),
+          lengthMs: parsed.lengthMs,
+          title: parsed.title,
+          key: s.meta && s.meta.key,
+          profileId: s.meta && s.meta.profileId,
+          hasMidi: Boolean(s.midiBase64)
+        };
+      }),
+      profiles: Engine.BUILTIN_PROFILES.concat(webFallbackStore.userProfiles),
+      publishConfig: webFallbackStore.publishConfig,
+      syncState: webFallbackStore.publishConfig ? "dirty" : "unconfigured",
+      hasResponseCurve: Boolean(webFallbackStore.responseCurve),
+      responseCurve: webFallbackStore.responseCurve
+    };
+  }
+
+  function hostSaveConverted(payload) {
+    if (Native) {
+      const res = JSON.parse(Native.saveConvertedSong(JSON.stringify(payload)));
+      if (!res.ok) throw new Error(res.error || "Failed saving song");
+      return res;
+    }
+    const slug = (payload.rawBase.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 20) || "song") + ".ct";
+    const entry = {
+      file: slug,
+      title: payload.title,
+      ctText: payload.ctText,
+      midiBase64: payload.midiBase64,
+      meta: Object.assign({ sourceMidi: payload.originalMidiName }, payload.reportMeta || {})
+    };
+    const repIdx = payload.replaceFile ? webFallbackStore.songs.findIndex((x) => x.file === payload.replaceFile) : -1;
+    if (repIdx >= 0) webFallbackStore.songs[repIdx] = entry;
+    else {
+      const ex = webFallbackStore.songs.findIndex((x) => x.file === slug);
+      if (ex >= 0) webFallbackStore.songs[ex] = entry;
+      else webFallbackStore.songs.push(entry);
+    }
+    return { ok: true, file: slug, title: payload.title };
+  }
+
+  function hostLoadSong(ctFile) {
+    if (Native) {
+      const res = JSON.parse(Native.loadSongPayloadJson(ctFile));
+      if (!res.ok) throw new Error(res.error || "Failed reading song");
+      return res;
+    }
+    const found = webFallbackStore.songs.find((x) => x.file === ctFile);
+    if (!found) throw new Error("Song not found");
+    return {
+      ok: true,
+      file: found.file,
+      size: new TextEncoder().encode(found.ctText).length,
+      ctText: found.ctText,
+      meta: found.meta,
+      hasSourceMidi: Boolean(found.midiBase64),
+      midiBase64: found.midiBase64 || ""
+    };
+  }
+
+  // ---- Refresh & Render State ----
+  async function refreshState(keepSelection = true) {
+    appState = hostGetState();
+    renderSyncPill();
+    renderProfiles();
+    renderSongList();
+    document.getElementById("respStatus").textContent = appState.hasResponseCurve ? "Active" : "Not loaded";
+    document.getElementById("badgeCatalog").textContent = String(appState.songs.length);
+
+    if (appState.publishConfig) {
+      const pc = appState.publishConfig;
+      const projInput = document.getElementById("cfgProject");
+      const urlInput = document.getElementById("cfgUrl");
+      const accInput = document.getElementById("cfgAccountId");
+      if (!projInput.value) projInput.value = pc.project || "";
+      if (!urlInput.value || pc.baseUrl) urlInput.value = pc.baseUrl || "";
+      if (!accInput.value && pc.accountId) accInput.value = pc.accountId || "";
+      const hint = document.getElementById("savedTokenHint");
+      if (pc.hasApiToken) {
+        hint.textContent = "saved: " + (pc.maskedToken || "yes");
+        hint.style.color = "var(--ok)";
+      } else {
+        hint.textContent = "not set (pull-only)";
+        hint.style.color = "var(--text-muted)";
+      }
+    }
+
+    if (keepSelection && selectedSongFile && appState.songs.some((s) => s.file === selectedSongFile)) {
+      await selectSong(selectedSongFile, false);
+    } else if (appState.songs.length > 0 && !selectedSongFile) {
+      await selectSong(appState.songs[0].file, false);
+    } else if (appState.songs.length === 0) {
+      selectedSongFile = null;
+      loadedSongData = null;
+      updateMiniPlayerVisibility();
+    }
+  }
+
+  function renderSyncPill() {
+    const pill = document.getElementById("syncPill");
+    const txt = document.getElementById("syncText");
+    pill.className = "sync-pill " + appState.syncState;
+    if (appState.syncState === "synced") txt.textContent = "Synced (" + appState.songs.length + ")";
+    else if (appState.syncState === "dirty") txt.textContent = "Unsynced";
+    else txt.textContent = "Cloud Setup";
+  }
+
+  // ---- Profiles & Controls ----
+  function applyProfileToControls(p) {
+    const o = p.options || {};
+    document.getElementById("optBuzzers").value = String(o.buzzers != null ? o.buzzers : 4);
+    document.getElementById("optShapes").checked = Boolean(o.shapes);
+    document.getElementById("optVibrato").checked = Boolean(o.vibrato);
+    document.getElementById("optDrums").checked = o.drums !== false;
+    document.getElementById("optArp").checked = o.arp !== false;
+    document.getElementById("optArpPattern").value = o.arpPattern || "updown";
+    document.getElementById("optArpStep").value = String(o.arpStepMs != null ? o.arpStepMs : 33);
+    document.getElementById("optArpNotes").value = String(o.arpMaxNotes != null ? o.arpMaxNotes : 3);
+    document.getElementById("optLeadRange").value = (o.leadRange || [60, 96]).join("-");
+    document.getElementById("optBassRange").value = (o.bassRange || [45, 64]).join("-");
+    document.getElementById("optQuantize").value = String(o.quantize || 0);
+    const mix = o.mix || [15, 13, 10, 8];
+    for (let i = 0; i < 4; i++) {
+      document.getElementById("mix" + i).value = String(mix[i]);
+      document.getElementById("mixVal" + i).textContent = String(mix[i]);
+    }
+  }
+
+  function readControlsOptions() {
+    const parseRange = (s, fb) => {
+      const m = /^(\d+)-(\d+)$/.exec((s || "").trim());
+      return m ? [Number(m[1]), Number(m[2])] : fb;
+    };
+    const leadVal = document.getElementById("optLead").value;
+    const bassVal = document.getElementById("optBass").value;
+    return Object.assign(
+      {
+        buzzers: Number(document.getElementById("optBuzzers").value),
+        shapes: document.getElementById("optShapes").checked,
+        vibrato: document.getElementById("optVibrato").checked,
+        drums: document.getElementById("optDrums").checked,
+        arp: document.getElementById("optArp").checked,
+        arpPattern: document.getElementById("optArpPattern").value,
+        arpStepMs: Number(document.getElementById("optArpStep").value) || 33,
+        arpMaxNotes: Number(document.getElementById("optArpNotes").value) || 3,
+        leadRange: parseRange(document.getElementById("optLeadRange").value, [60, 96]),
+        bassRange: parseRange(document.getElementById("optBassRange").value, [45, 64]),
+        quantize: Number(document.getElementById("optQuantize").value) || 0,
+        mix: [0, 1, 2, 3].map((i) => Number(document.getElementById("mix" + i).value)),
+        profileId: activeProfileId
+      },
+      leadVal !== "" ? { lead: Number(leadVal) } : {},
+      bassVal !== "" ? { bass: [Number(bassVal)] } : {}
+    );
+  }
+
+  function renderProfiles() {
+    const grid = document.getElementById("profileGrid");
+    grid.innerHTML = "";
+    for (const p of appState.profiles) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "profile-card" + (p.id === activeProfileId ? " active" : "");
+      card.innerHTML =
+        '<div class="profile-name">' +
+          '<span>' + esc(p.name) + '</span>' +
+          (p.recommended
+            ? '<span class="badge-rec">BEST</span>'
+            : p.custom
+              ? '<span class="badge-rec" data-del="' + esc(p.id) + '">&times;</span>'
+              : '') +
+        '</div>' +
+        '<div class="profile-desc">' + esc(p.description) + '</div>';
+      card.addEventListener("click", (ev) => {
+        const delId = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-del");
+        if (delId) {
+          ev.stopPropagation();
+          if (Native) Native.deleteCustomProfile(delId);
+          else webFallbackStore.userProfiles = webFallbackStore.userProfiles.filter((x) => x.id !== delId);
+          if (activeProfileId === delId) activeProfileId = "studio_4bz";
+          refreshState(true);
+          return;
+        }
+        activeProfileId = p.id;
+        applyProfileToControls(p);
+        renderProfiles();
+      });
+      grid.appendChild(card);
+    }
+  }
+
+  // ---- Song Catalog Rendering & Actions ----
+  function renderSongList() {
+    const list = document.getElementById("songList");
+    const q = document.getElementById("searchBox").value.trim().toLowerCase();
+    const songs = appState.songs;
+    const totalBytes = songs.reduce((s, x) => s + x.size, 0);
+    document.getElementById("slotCountText").textContent = songs.length + " / 96 slots";
+    document.getElementById("slotBarFill").style.width = Math.min(100, (songs.length / 96) * 100) + "%";
+    document.getElementById("totalSizeText").textContent = Math.round(totalBytes / 1024) + " KB";
+    const delBtn = document.getElementById("btnDeleteSelected");
+    delBtn.style.display = checkedFiles.size > 0 ? "inline-flex" : "none";
+    delBtn.textContent = "Delete (" + checkedFiles.size + ")";
+
+    const filtered = songs.filter((s) =>
+      !q ||
+      s.title.toLowerCase().includes(q) ||
+      s.file.toLowerCase().includes(q) ||
+      (s.key || "").toLowerCase().includes(q)
+    );
+
+    if (filtered.length === 0) {
+      list.innerHTML =
+        '<div class="empty-state">' +
+          '<div style="font-weight:600; font-size:14px; color:var(--text-primary); margin-bottom:6px;">' +
+            (songs.length === 0 ? "Your song catalog is empty" : "No matching songs") +
+          '</div>' +
+          '<div>Tap the <strong>Convert</strong> tab to convert .mid files, or tap <strong>Pull</strong> to download your existing Cloudflare Pages catalog.</div>' +
+        '</div>';
+      return;
+    }
+
+    list.innerHTML = "";
+    for (const s of filtered) {
+      const row = document.createElement("div");
+      const isSel = s.file === selectedSongFile;
+      const isPlay = playing && isSel;
+      row.className = "song-row" + (isSel ? " selected" : "") + (isPlay ? " playing" : "");
+      row.innerHTML =
+        '<div class="song-row-top">' +
+          '<input type="checkbox" ' + (checkedFiles.has(s.file) ? "checked" : "") + ' aria-label="Select ' + esc(s.title) + '" />' +
+          '<div class="slot-num">#' + String(s.slot).padStart(2, "0") + '</div>' +
+          '<div class="song-main">' +
+            '<span class="song-title">' + esc(s.title) + '</span>' +
+            '<div class="song-sub">' +
+              esc(s.file) +
+              (s.key ? " &middot; " + esc(s.key) : "") +
+              " &middot; " + fmtClock(s.lengthMs) +
+              " &middot; " + (s.size / 1024).toFixed(1) + " KB &middot; " +
+              '<span style="color:' + (s.hasMidi ? "var(--ok)" : "var(--text-muted)") + '">' +
+                (s.hasMidi ? "MIDI ready" : ".ct only") +
+              "</span>" +
+            "</div>" +
+          "</div>" +
+        "</div>" +
+        '<div class="row-actions">' +
+          '<button type="button" class="btn btn-sm" data-act="play">' + (isPlay ? "&#10074;&#10074; Pause" : "&#9654; Play") + '</button>' +
+          '<button type="button" class="btn btn-sm" data-act="monitor">OLED</button>' +
+          '<button type="button" class="btn btn-sm" data-act="up" ' + (s.slot === 1 ? "disabled" : "") + '>&uarr;</button>' +
+          '<button type="button" class="btn btn-sm" data-act="down" ' + (s.slot === songs.length ? "disabled" : "") + '>&darr;</button>' +
+          '<button type="button" class="btn btn-sm" data-act="rename">Rename</button>' +
+          (s.hasMidi ? '<button type="button" class="btn btn-sm" data-act="dlmidi">.mid</button>' : "") +
+          '<button type="button" class="btn btn-sm" data-act="dlct">.ct</button>' +
+          '<button type="button" class="btn btn-sm" data-act="replace">Swap</button>' +
+          '<button type="button" class="btn btn-sm btn-danger" data-act="del">&times;</button>' +
+        "</div>";
+
+      const cb = row.querySelector('input[type="checkbox"]');
+      cb.addEventListener("change", (e) => {
+        e.stopPropagation();
+        if (cb.checked) checkedFiles.add(s.file);
+        else checkedFiles.delete(s.file);
+        renderSongList();
+      });
+
+      row.querySelector(".song-main").addEventListener("click", () => selectSong(s.file, false));
+
+      row.querySelectorAll("button[data-act]").forEach((b) => {
+        b.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const act = b.getAttribute("data-act");
+          if (act === "play") {
+            if (selectedSongFile === s.file && playing) pausePlayback();
+            else await selectSong(s.file, true);
+          } else if (act === "monitor") {
+            await selectSong(s.file, false);
+            switchTab("monitor");
+          } else if (act === "up" || act === "down") {
+            const order = appState.songs.map((x) => x.file);
+            const idx = s.slot - 1;
+            const swap = act === "up" ? idx - 1 : idx + 1;
+            if (swap < 0 || swap >= order.length) return;
+            const tmp = order[idx]; order[idx] = order[swap]; order[swap] = tmp;
+            if (Native) Native.reorderSongs(JSON.stringify(order));
+            else {
+              const map = new Map(webFallbackStore.songs.map((x) => [x.file, x]));
+              webFallbackStore.songs = order.map((f) => map.get(f)).filter(Boolean);
+            }
+            await refreshState(true);
+          } else if (act === "rename") {
+            const next = prompt("OLED Display Title (max 47 ASCII chars):", s.title);
+            if (!next || next.trim() === s.title) return;
+            const cleaned = Engine.cleanTitle(next.trim());
+            if (Native) {
+              const r = JSON.parse(Native.renameSong(s.file, cleaned));
+              if (!r.ok) { toast(r.error); return; }
+            } else {
+              const entry = webFallbackStore.songs.find((x) => x.file === s.file);
+              if (entry) {
+                const lines = entry.ctText.split(/\r?\n/);
+                lines[0] = lines[0].replace(/^(CT1 \d+ \d+ ).*$/, "$1" + cleaned);
+                entry.ctText = lines.join("\n");
+                entry.title = cleaned;
+              }
+            }
+            toast('Renamed to "' + cleaned + '"');
+            await refreshState(true);
+          } else if (act === "dlmidi") {
+            exportFileAction(s.file, "midi");
+          } else if (act === "dlct") {
+            exportFileAction(s.file, "ct");
+          } else if (act === "replace") {
+            replaceTarget = s;
+            document.getElementById("replaceTargetLabel").textContent = "#" + s.slot + " " + s.title;
+            document.getElementById("replaceBanner").style.display = "block";
+            switchTab("convert");
+            triggerMidiPicker();
+          } else if (act === "del") {
+            if (!confirm('Remove #' + s.slot + ' "' + s.title + '" from catalog?')) return;
+            if (selectedSongFile === s.file) stopPlayback();
+            if (Native) Native.deleteSongs(JSON.stringify([s.file]));
+            else webFallbackStore.songs = webFallbackStore.songs.filter((x) => x.file !== s.file);
+            checkedFiles.delete(s.file);
+            if (selectedSongFile === s.file) selectedSongFile = null;
+            await refreshState(true);
+            toast('Removed "' + s.title + '"');
+          }
+        });
+      });
+
+      list.appendChild(row);
+    }
+  }
+
+  function exportFileAction(ctFile, kind) {
+    if (Native) {
+      Native.exportCatalogFile(ctFile || "", kind);
+      return;
+    }
+    toast("Export available on Android device storage");
+  }
+
+  document.getElementById("btnExportCatalog").addEventListener("click", () => {
+    exportFileAction("", "catalog");
+  });
+
+  function cancelReplaceMode() {
+    replaceTarget = null;
+    document.getElementById("replaceBanner").style.display = "none";
+  }
+  document.getElementById("btnCancelReplace").addEventListener("click", cancelReplaceMode);
+
+  // ---- Select Song, Inspect Tracks & Render Monitor ----
+  async function selectSong(file, autoPlay) {
+    if (selectedSongFile !== file) stopPlayback();
+    selectedSongFile = file;
+    oledSinceMs = performance.now();
+    renderSongList();
+
+    const payload = hostLoadSong(file);
+    const parsed = Engine.parseCt1(payload.ctText);
+    let midiTracks = [];
+    if (payload.hasSourceMidi && payload.midiBase64) {
+      try {
+        midiTracks = Engine.inspectMidiBase64(payload.midiBase64, file).tracks || [];
+      } catch (e) {}
+    }
+
+    loadedSongData = Object.assign({}, parsed, {
+      file: payload.file,
+      size: payload.size,
+      meta: payload.meta || null,
+      hasSourceMidi: Boolean(payload.hasSourceMidi),
+      midiBase64: payload.midiBase64 || "",
+      midiTracks
+    });
+
+    document.getElementById("btnPlayPause").disabled = false;
+    document.getElementById("btnStop").disabled = false;
+    document.getElementById("btnReconvertCur").disabled = !loadedSongData.hasSourceMidi;
+    document.getElementById("oledTitleBytes").textContent =
+      new TextEncoder().encode(loadedSongData.title).length + " / 47 B";
+
+    const m = loadedSongData.meta || {};
+    document.getElementById("telProfileTag").textContent =
+      m.profileId || (loadedSongData.fourBuzzer ? "4-BUZZER" : "3-BUZZER");
+    document.getElementById("stKey").textContent = m.key || "CT1 Stream";
+    document.getElementById("stLock").textContent =
+      m.leadLock != null ? (m.leadLock + "% / " + m.bassLock + "%") : "4 Voices Ready";
+    document.getElementById("stCov").textContent =
+      m.melodyCov != null ? (m.melodyCov + "% (" + m.melodyNotes + "n)") : (loadedSongData.totalNotes + " notes");
+    document.getElementById("stSize").textContent =
+      loadedSongData.eventCount + " ev / " + (loadedSongData.size / 1024).toFixed(1) + " KB";
+    document.getElementById("telChords").textContent = m.chordsPreview
+      ? "Chords: " + m.chordsPreview + "  |  Drums: " + loadedSongData.drums.length + " hits"
+      : "Voices: [" + loadedSongData.voices.map((v) => v.length).join(", ") + "]  |  Drums: " + loadedSongData.drums.length + " hits";
+
+    populateTrackDropdowns(midiTracks);
+    drawPianoRoll(0);
+    const clockStr = "0:00 / " + fmtClock(loadedSongData.lengthMs);
+    document.getElementById("timeReadout").textContent = clockStr;
+    document.getElementById("miniTime").textContent = clockStr;
+    updateMiniPlayerVisibility();
+    if (autoPlay) startPlayback(0);
+  }
+
+  function populateTrackDropdowns(tracks) {
+    const leadSel = document.getElementById("optLead");
+    const bassSel = document.getElementById("optBass");
+    leadSel.innerHTML = '<option value="">Auto (Konzertmeister AI)</option>';
+    bassSel.innerHTML = '<option value="">Auto (Lowest Split/Bass)</option>';
+    for (const t of tracks) {
+      if (t.notes === 0) continue;
+      const lbl = "#" + t.index + " " + (t.name || t.instrument || "Track") + " (" + t.notes + "n · " + t.target + ")";
+      const o1 = document.createElement("option");
+      o1.value = String(t.index);
+      o1.textContent = lbl;
+      leadSel.appendChild(o1);
+      const o2 = document.createElement("option");
+      o2.value = String(t.index);
+      o2.textContent = lbl;
+      bassSel.appendChild(o2);
+    }
+  }
+
+  // ---- WebAudio 4-Buzzer Hardware Synthesizer ----
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      const len = Math.floor(audioCtx.sampleRate * 0.4);
+      noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const ch = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  }
+
+  function velGain(vel) {
+    const pw = PULSE_W[Math.max(0, Math.min(15, vel || 15))];
+    return 0.11 * Math.sin(Math.PI * (pw / 1000));
+  }
+
+  function midiHz(m) {
+    return 440 * Math.pow(2, (m - 69) / 12);
+  }
+
+  function scheduleNoteWebAudio(v, n, whenSec) {
+    if (!isVoiceAudible(v)) return;
+    const durSec = Math.max(0.012, (n.endMs - n.startMs) / 1000);
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "square";
+    const baseHz = midiHz(n.midi);
+    osc.frequency.setValueAtTime(baseHz, whenSec);
+
+    let lfo = null;
+    if (n.shape === "v" && durSec > 0.21) {
+      lfo = audioCtx.createOscillator();
+      const lfoGain = audioCtx.createGain();
+      lfo.frequency.setValueAtTime(6.25, whenSec + 0.192);
+      lfoGain.gain.setValueAtTime(0, whenSec);
+      lfoGain.gain.setValueAtTime(baseHz * 0.008, whenSec + 0.192);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      lfo.start(whenSec + 0.192);
+      lfo.stop(whenSec + durSec);
+    }
+
+    const baseV = n.vel || 15;
+    if (n.shape === "a") {
+      const vBoost = Math.min(15, baseV + 2);
+      gain.gain.setValueAtTime(velGain(vBoost), whenSec);
+      if (durSec > 0.032) gain.gain.setValueAtTime(velGain(baseV), whenSec + 0.032);
+    } else if (n.shape === "p") {
+      gain.gain.setValueAtTime(velGain(baseV), whenSec);
+      if (durSec > 0.048) gain.gain.setValueAtTime(velGain(Math.max(1, baseV - 2)), whenSec + 0.048);
+      if (durSec > 0.160) gain.gain.setValueAtTime(velGain(Math.max(1, baseV - 4)), whenSec + 0.160);
+      if (durSec > 0.352) gain.gain.setValueAtTime(velGain(Math.max(1, baseV - 6)), whenSec + 0.352);
+    } else {
+      gain.gain.setValueAtTime(velGain(baseV), whenSec);
+    }
+    gain.gain.setValueAtTime(0.0001, whenSec + durSec);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(whenSec);
+    osc.stop(whenSec + durSec + 0.004);
+    activeNodes.push(osc);
+    if (lfo) activeNodes.push(lfo);
+  }
+
+  function scheduleDrumWebAudio(d, whenSec) {
+    if (!isVoiceAudible(d.voice)) return;
+    const defs = [
+      { dur: 0.070, f0: 260, f1: 90, noise: false, g: 0.15 },
+      { dur: 0.090, f0: 2600, f1: 1800, noise: true, g: 0.11 },
+      { dur: 0.030, f0: 5500, f1: 5500, noise: true, g: 0.07 },
+      { dur: 0.110, f0: 330, f1: 180, noise: false, g: 0.13 },
+      { dur: 0.240, f0: 4800, f1: 4200, noise: true, g: 0.08 },
+      { dur: 0.040, f0: 1200, f1: 1200, noise: false, g: 0.10 }
+    ];
+    const spec = defs[d.drum] || defs[5];
+    const gain = audioCtx.createGain();
+    const scale = (d.vel || 15) / 15;
+    gain.gain.setValueAtTime(spec.g * scale, whenSec);
+    gain.gain.exponentialRampToValueAtTime(0.001, whenSec + spec.dur);
+    gain.connect(audioCtx.destination);
+
+    if (spec.noise && noiseBuffer) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(spec.f0, whenSec);
+      bp.Q.setValueAtTime(1.8, whenSec);
+      src.connect(bp);
+      bp.connect(gain);
+      src.start(whenSec);
+      src.stop(whenSec + spec.dur);
+      activeNodes.push(src);
+    } else {
+      const osc = audioCtx.createOscillator();
+      osc.type = "square";
+      osc.frequency.setValueAtTime(spec.f0, whenSec);
+      osc.frequency.linearRampToValueAtTime(spec.f1, whenSec + spec.dur);
+      osc.connect(gain);
+      osc.start(whenSec);
+      osc.stop(whenSec + spec.dur);
+      activeNodes.push(osc);
+    }
+  }
+
+  function currentSongMs() {
+    if (!playing || !audioCtx) return playOffsetMs;
+    return playOffsetMs + (audioCtx.currentTime - playStartCtxTime) * 1000;
+  }
+
+  function pumpScheduler() {
+    if (!playing || !loadedSongData || !audioCtx) return;
+    const nowMs = currentSongMs();
+    if (nowMs >= loadedSongData.lengthMs) {
+      stopPlayback();
+      return;
+    }
+    const horizonMs = nowMs + 180;
+    for (let v = 0; v < 4; v++) {
+      const arr = loadedSongData.voices[v];
+      while (schedCursor[v] < arr.length && arr[schedCursor[v]].startMs <= horizonMs) {
+        const n = arr[schedCursor[v]++];
+        if (n.endMs <= nowMs) continue;
+        const whenSec = Math.max(audioCtx.currentTime + 0.005, playStartCtxTime + (n.startMs - playOffsetMs) / 1000);
+        scheduleNoteWebAudio(v, n, whenSec);
+      }
+    }
+    const dArr = loadedSongData.drums;
+    while (schedDrumCursor < dArr.length && dArr[schedDrumCursor].timeMs <= horizonMs) {
+      const d = dArr[schedDrumCursor++];
+      if (d.timeMs < nowMs - 10) continue;
+      const whenSec = Math.max(audioCtx.currentTime + 0.005, playStartCtxTime + (d.timeMs - playOffsetMs) / 1000);
+      scheduleDrumWebAudio(d, whenSec);
+    }
+  }
+
+  function clearAudioNodes() {
+    for (const n of activeNodes) {
+      try { n.stop(); } catch (e) {}
+    }
+    activeNodes = [];
+  }
+
+  function startPlayback(fromMs) {
+    if (!loadedSongData) return;
+    ensureAudio();
+    clearAudioNodes();
+    playOffsetMs = Math.max(0, Math.min(loadedSongData.lengthMs - 1, fromMs));
+    playStartCtxTime = audioCtx.currentTime;
+    playing = true;
+    for (let v = 0; v < 4; v++) {
+      const arr = loadedSongData.voices[v];
+      let idx = 0;
+      while (idx < arr.length && arr[idx].endMs <= playOffsetMs) idx++;
+      schedCursor[v] = idx;
+    }
+    let di = 0;
+    while (di < loadedSongData.drums.length && loadedSongData.drums[di].timeMs < playOffsetMs) di++;
+    schedDrumCursor = di;
+
+    clearInterval(schedTimer);
+    pumpScheduler();
+    schedTimer = setInterval(pumpScheduler, 60);
+    document.getElementById("btnPlayPause").innerHTML = "&#10074;&#10074; Pause";
+    document.getElementById("previewBadge").textContent = "PLAYING";
+    updateMiniPlayerVisibility();
+    renderSongList();
+  }
+
+  function pausePlayback() {
+    if (!playing) return;
+    playOffsetMs = currentSongMs();
+    playing = false;
+    clearInterval(schedTimer);
+    clearAudioNodes();
+    document.getElementById("btnPlayPause").innerHTML = "&#9654; Resume";
+    document.getElementById("previewBadge").textContent = "PAUSED";
+    updateMiniPlayerVisibility();
+    renderSongList();
+  }
+
+  function stopPlayback() {
+    playing = false;
+    playOffsetMs = 0;
+    clearInterval(schedTimer);
+    clearAudioNodes();
+    document.getElementById("btnPlayPause").innerHTML = "&#9654; Play 4-Buzzer";
+    document.getElementById("previewBadge").textContent = "IDLE";
+    for (let v = 0; v < 4; v++) {
+      document.getElementById("bzFill" + v).style.width = "0%";
+      document.getElementById("bzNote" + v).textContent = "--";
+    }
+    if (loadedSongData) {
+      drawPianoRoll(0);
+      const clockStr = "0:00 / " + fmtClock(loadedSongData.lengthMs);
+      document.getElementById("timeReadout").textContent = clockStr;
+      document.getElementById("miniTime").textContent = clockStr;
+    }
+    updateMiniPlayerVisibility();
+    renderSongList();
+  }
+
+  // ---- Piano Roll Canvas with Touch Scrubbing ----
+  function drawPianoRoll(cursorMs) {
+    const cv = document.getElementById("rollCanvas");
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    const W = cv.width, H = cv.height;
+    ctx.fillStyle = "#090b0f";
+    ctx.fillRect(0, 0, W, H);
+    if (!loadedSongData) return;
+
+    const totalMs = Math.max(1000, loadedSongData.lengthMs);
+    const winMs = playing ? Math.min(totalMs, 14000) : Math.min(totalMs, 28000);
+    const startMs = Math.max(0, Math.min(totalMs - winMs, cursorMs - winMs * 0.25));
+    const endMs = startMs + winMs;
+
+    ctx.strokeStyle = "#161b24";
+    ctx.lineWidth = 1;
+    for (let g = Math.ceil(startMs / 2000) * 2000; g < endMs; g += 2000) {
+      const x = ((g - startMs) / winMs) * W;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+
+    const minM = 40, maxM = 98;
+    for (let v = 3; v >= 0; v--) {
+      ctx.globalAlpha = isVoiceAudible(v) ? 0.92 : 0.2;
+      ctx.fillStyle = VOICE_COLORS[v];
+      for (const n of loadedSongData.voices[v]) {
+        if (n.endMs < startMs) continue;
+        if (n.startMs > endMs) break;
+        const x0 = Math.max(0, ((n.startMs - startMs) / winMs) * W);
+        const x1 = Math.min(W, ((n.endMs - startMs) / winMs) * W);
+        const y = H - 18 - ((Math.max(minM, Math.min(maxM, n.midi)) - minM) / (maxM - minM)) * (H - 28);
+        ctx.fillRect(x0, y - 2.5, Math.max(2, x1 - x0), 5);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = "#fbbf24";
+    for (const d of loadedSongData.drums) {
+      if (d.timeMs < startMs) continue;
+      if (d.timeMs > endMs) break;
+      const x = ((d.timeMs - startMs) / winMs) * W;
+      ctx.fillRect(x - 1, H - 10, 2.5, 8);
+    }
+
+    const px = ((cursorMs - startMs) / winMs) * W;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke();
+
+    ctx.fillStyle = "#ff5a1f";
+    ctx.fillRect(0, H - 3, (cursorMs / totalMs) * W, 3);
+  }
+
+  function scrubRollAtClientX(clientX) {
+    if (!loadedSongData) return;
+    const cv = document.getElementById("rollCanvas");
+    const rect = cv.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const targetMs = frac * loadedSongData.lengthMs;
+    if (playing) startPlayback(targetMs);
+    else {
+      playOffsetMs = targetMs;
+      drawPianoRoll(targetMs);
+      const clockStr = fmtClock(targetMs) + " / " + fmtClock(loadedSongData.lengthMs);
+      document.getElementById("timeReadout").textContent = clockStr;
+      document.getElementById("miniTime").textContent = clockStr;
+    }
+  }
+
+  const rollEl = document.getElementById("rollCanvas");
+  let rollDragging = false;
+  rollEl.addEventListener("pointerdown", (e) => {
+    rollDragging = true;
+    if (rollEl.setPointerCapture) rollEl.setPointerCapture(e.pointerId);
+    scrubRollAtClientX(e.clientX);
+  });
+  rollEl.addEventListener("pointermove", (e) => {
+    if (rollDragging) scrubRollAtClientX(e.clientX);
+  });
+  rollEl.addEventListener("pointerup", () => { rollDragging = false; });
+  rollEl.addEventListener("pointercancel", () => { rollDragging = false; });
+
+  // ---- Pixel-Exact 128x32 SSD1306 OLED Simulator ----
+  const oledFb = new Uint8Array(128 * 32);
+  function oledClear() { oledFb.fill(0); }
+  function oledPx(x, y, on) {
+    if (x < 0 || x >= 128 || y < 0 || y >= 32) return;
+    oledFb[y * 128 + x] = on ? 1 : 0;
+  }
+  function oledFillRect(x, y, w, h, on) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) oledPx(x + i, y + j, on);
+  }
+  function oledRect(x, y, w, h) {
+    for (let i = 0; i < w; i++) { oledPx(x + i, y, 1); oledPx(x + i, y + h - 1, 1); }
+    for (let j = 0; j < h; j++) { oledPx(x, y + j, 1); oledPx(x + w - 1, y + j, 1); }
+  }
+  function oledTextEx(x, y, str, scale, inv, clipL, clipR) {
+    for (let idx = 0; idx < str.length; idx++, x += 6 * scale) {
+      if (x + 6 * scale <= clipL) continue;
+      if (x >= clipR) break;
+      let code = str.charCodeAt(idx);
+      if (code < 32 || code > 126) code = 63;
+      const gOff = (code - 32) * 5;
+      for (let c = 0; c < 6; c++) {
+        const col = c < 5 ? FONT5X7[gOff + c] : 0;
+        for (let r = 0; r < 8; r++) {
+          let on = Boolean((col >> r) & 1);
+          if (inv) on = !on;
+          for (let sx = 0; sx < scale; sx++) {
+            const px = x + c * scale + sx;
+            if (px < clipL || px >= clipR) continue;
+            for (let sy = 0; sy < scale; sy++) oledPx(px, y + r * scale + sy, on);
+          }
+        }
+      }
+    }
+  }
+  function oledTitleScroll(t, y, x0, x1, inv, scroll, nowPerf) {
+    const w = t.length * 6;
+    if (!scroll || w <= x1 - x0) {
+      oledTextEx(x0, y, t, 1, inv, x0, x1);
+      return;
+    }
+    const cycle = w + 24;
+    const t0 = (nowPerf - oledSinceMs) - 1200;
+    const off = t0 > 0 ? Math.floor(((t0 * 30) / 1000) % cycle) : 0;
+    oledTextEx(x0 - off, y, t, 1, inv, x0, x1);
+    oledTextEx(x0 - off + cycle, y, t, 1, inv, x0, x1);
+  }
+
+  function renderOledFrame(nowPerf) {
+    oledClear();
+    const songs = appState.songs;
+    const curMs = currentSongMs();
+    const lv = [0, 0, 0, 0];
+
+    if (loadedSongData && (playing || playOffsetMs > 0)) {
+      for (let v = 0; v < 4; v++) {
+        const active = loadedSongData.voices[v].find((n) => n.startMs <= curMs && n.endMs > curMs);
+        if (active && isVoiceAudible(v)) {
+          lv[v] = Math.min(255, 128 + (active.vel || 15) * 8);
+          if (playing) {
+            document.getElementById("bzFill" + v).style.width = Math.round((lv[v] / 255) * 100) + "%";
+            document.getElementById("bzNote" + v).textContent = midiName(active.midi);
+          }
+        } else if (playing) {
+          document.getElementById("bzFill" + v).style.width = "0%";
+          document.getElementById("bzNote" + v).textContent = "--";
+        }
+      }
+      if (playing) {
+        if (activeTab === "monitor" || window.innerWidth >= 920) drawPianoRoll(curMs);
+        const clockStr = fmtClock(curMs) + " / " + fmtClock(loadedSongData.lengthMs);
+        document.getElementById("timeReadout").textContent = clockStr;
+        document.getElementById("miniTime").textContent = clockStr;
+      }
+
+      const totalStr = fmtClock(loadedSongData.lengthMs);
+      const nowStr = fmtClock(curMs);
+      oledTextEx(0, 0, playing ? ">" : "||", 1, false, 0, 10);
+      const totalX = 128 - totalStr.length * 6;
+      oledTextEx(totalX, 0, totalStr, 1, false, totalX, 128);
+      oledTitleScroll(loadedSongData.title, 0, 10, totalX - 4, false, true, nowPerf);
+      if (playing || Math.floor(nowPerf / 500) % 2 === 0) oledTextEx(0, 10, nowStr, 2, false, 0, 62);
+      for (let v = 0; v < 4; v++) {
+        const h = !playing ? 1 : Math.max(1, Math.floor((lv[v] * 14) / 255));
+        oledFillRect(64 + v * 16, 25 - h, 12, h, 1);
+      }
+      const p = loadedSongData.lengthMs ? Math.min(1000, Math.floor((curMs * 1000) / loadedSongData.lengthMs)) : 0;
+      oledRect(0, 27, 128, 4);
+      oledFillRect(1, 28, Math.floor((126 * p) / 1000), 2, 1);
+    } else if (songs.length > 0) {
+      const selIdx = Math.max(0, songs.findIndex((s) => s.file === selectedSongFile));
+      const n = songs.length;
+      const indices = [n >= 3 ? (selIdx + n - 1) % n : -1, selIdx, n >= 2 ? (selIdx + 1) % n : -1];
+      for (let i = 0; i < 3; i++) {
+        if (indices[i] < 0) continue;
+        const rowSong = songs[indices[i]];
+        const y = i * 8;
+        const sel = i === 1;
+        if (sel) oledFillRect(0, y, 128, 8, 1);
+        const pref = (sel ? ">" : " ") + String(rowSong.slot).padStart(2, " ") + " ";
+        oledTextEx(0, y, pref, 1, sel, 0, 24);
+        oledTitleScroll(rowSong.title, y, 24, 118, sel, sel, nowPerf);
+        oledTextEx(120, y, "v", 1, sel, 120, 128);
+      }
+      const left = (selIdx + 1) + "/" + n;
+      const len = fmtClock(songs[selIdx].lengthMs);
+      oledTextEx(0, 24, left, 1, false, 0, 40);
+      oledTextEx(44, 24, "OK play", 1, false, 44, 96);
+      oledTextEx(128 - len.length * 6, 24, len, 1, false, 96, 128);
+    } else {
+      oledRect(0, 0, 128, 32);
+      oledTextEx(18, 7, "CHIPTUNE32", 1, false, 0, 128);
+      oledTextEx(16, 18, "Tap to add MIDI", 1, false, 0, 128);
+    }
+
+    const cv = document.getElementById("oledCanvas");
+    const ctx = cv.getContext("2d");
+    if (ctx && ctx.createImageData) {
+      const img = ctx.createImageData(128, 32);
+      for (let i = 0; i < 128 * 32; i++) {
+        const on = oledFb[i];
+        img.data[i * 4 + 0] = on ? 96 : 4;
+        img.data[i * 4 + 1] = on ? 228 : 8;
+        img.data[i * 4 + 2] = on ? 255 : 14;
+        img.data[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+    requestAnimationFrame(renderOledFrame);
+  }
+
+  // ---- MIDI Picker & Conversion Queue ----
+  function renderQueue() {
+    const qEl = document.getElementById("queueList");
+    qEl.innerHTML = "";
+    uploadQueue.forEach((it, idx) => {
+      const div = document.createElement("div");
+      div.className = "queue-item";
+      div.innerHTML =
+        '<span class="tabular" style="color:var(--text-muted)">' + (idx + 1) + '.</span>' +
+        '<input type="text" value="' + esc(it.title) + '" aria-label="OLED Title" />' +
+        '<button type="button" class="btn btn-sm btn-ghost">&times;</button>';
+      div.querySelector("input").addEventListener("input", (e) => { it.title = e.target.value; });
+      div.querySelector("button").addEventListener("click", () => {
+        uploadQueue.splice(idx, 1);
+        renderQueue();
+      });
+      qEl.appendChild(div);
+    });
+
+    const btn = document.getElementById("btnConvertQueue");
+    btn.disabled = uploadQueue.length === 0;
+    btn.textContent = uploadQueue.length === 0
+      ? "Convert & Add to Catalog"
+      : replaceTarget
+        ? ("Swap #" + replaceTarget.slot + ' with "' + uploadQueue[0].title + '"')
+        : ("Convert " + uploadQueue.length + " Song" + (uploadQueue.length > 1 ? "s" : "") + " & Add to Catalog");
+
+    const bq = document.getElementById("badgeQueue");
+    bq.style.display = uploadQueue.length > 0 ? "inline-block" : "none";
+    bq.textContent = String(uploadQueue.length);
+  }
+
+  function ingestPickedMidiItems(items) {
+    if (!items || items.length === 0) return;
+    if (replaceTarget) uploadQueue = [];
+    const slice = replaceTarget ? items.slice(0, 1) : items;
+    let firstTracks = null;
+    for (const f of slice) {
+      try {
+        const info = Engine.inspectMidiBase64(f.base64, f.fileName);
+        if (!firstTracks) firstTracks = info.tracks;
+        uploadQueue.push({
+          fileName: f.fileName,
+          base64: f.base64,
+          title: info.suggestedTitle
+        });
+      } catch (err) {
+        toast("Skipped " + f.fileName + ": " + err.message);
+      }
+    }
+    if (firstTracks && uploadQueue.length === 1) {
+      populateTrackDropdowns(firstTracks);
+    }
+    renderQueue();
+  }
+
+  function triggerMidiPicker() {
+    if (Native) {
+      Native.pickMidiFiles(!replaceTarget);
+    } else {
+      document.getElementById("fileInput").click();
+    }
+  }
+
+  const dz = document.getElementById("dropzone");
+  const fi = document.getElementById("fileInput");
+  dz.addEventListener("click", triggerMidiPicker);
+  fi.addEventListener("change", async () => {
+    const arr = [];
+    for (const f of Array.from(fi.files || [])) {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      arr.push({ fileName: f.name, base64: Engine.uint8ToBase64(buf) });
+    }
+    fi.value = "";
+    ingestPickedMidiItems(arr);
+  });
+
+  document.getElementById("btnConvertQueue").addEventListener("click", async () => {
+    if (uploadQueue.length === 0) return;
+    const btn = document.getElementById("btnConvertQueue");
+    btn.disabled = true;
+    btn.textContent = "Converting with Engine 4...";
+    await new Promise((r) => setTimeout(r, 15));
+    try {
+      const opts = readControlsOptions();
+      let lastFile = null;
+      let count = 0;
+      for (const it of uploadQueue) {
+        const u8 = Engine.base64ToUint8(it.base64);
+        const conv = Engine.convertMidiBytes(u8, it.fileName, it.title, opts, appState.responseCurve);
+        const saved = hostSaveConverted({
+          rawBase: conv.rawBase,
+          title: conv.title,
+          ctText: conv.ctText,
+          midiBase64: it.base64,
+          originalMidiName: it.fileName,
+          replaceFile: replaceTarget ? replaceTarget.file : "",
+          reportMeta: conv.reportMeta
+        });
+        lastFile = saved.file;
+        count++;
+      }
+      uploadQueue = [];
+      cancelReplaceMode();
+      renderQueue();
+      if (lastFile) selectedSongFile = lastFile;
+      await refreshState(true);
+      toast("Converted " + count + " song" + (count > 1 ? "s" : "") + "!");
+      if (lastFile) {
+        await selectSong(lastFile, true);
+        if (window.innerWidth < 920) switchTab("monitor");
+      }
+    } catch (err) {
+      toast("Conversion error: " + err.message);
+      renderQueue();
+    }
+  });
+
+  // ---- Controls, Mute/Solo, Re-Convert & Custom Profiles ----
+  for (let i = 0; i < 4; i++) {
+    const rng = document.getElementById("mix" + i);
+    rng.addEventListener("input", () => {
+      document.getElementById("mixVal" + i).textContent = rng.value;
+    });
+  }
+
+  document.getElementById("btnToggleAdv").addEventListener("click", () => {
+    const b = document.getElementById("advBody");
+    const open = b.classList.toggle("open");
+    document.getElementById("advChevron").innerHTML = open ? "&#9652;" : "&#9662;";
+  });
+
+  document.getElementById("btnPlayPause").addEventListener("click", () => {
+    if (!loadedSongData) return;
+    if (playing) pausePlayback();
+    else startPlayback(playOffsetMs >= loadedSongData.lengthMs ? 0 : playOffsetMs);
+  });
+  document.getElementById("btnStop").addEventListener("click", stopPlayback);
+
+  document.getElementById("btnReconvertCur").addEventListener("click", async () => {
+    if (!loadedSongData || !loadedSongData.hasSourceMidi || !loadedSongData.midiBase64) return;
+    const btn = document.getElementById("btnReconvertCur");
+    btn.disabled = true;
+    try {
+      const wasPlaying = playing;
+      stopPlayback();
+      const opts = readControlsOptions();
+      const origName = (loadedSongData.meta && loadedSongData.meta.sourceMidi) || (loadedSongData.file.replace(/\.ct$/, ".mid"));
+      const u8 = Engine.base64ToUint8(loadedSongData.midiBase64);
+      const conv = Engine.convertMidiBytes(u8, origName, loadedSongData.title, opts, appState.responseCurve);
+      const saved = hostSaveConverted({
+        rawBase: conv.rawBase,
+        title: loadedSongData.title,
+        ctText: conv.ctText,
+        midiBase64: loadedSongData.midiBase64,
+        originalMidiName: origName,
+        replaceFile: loadedSongData.file,
+        reportMeta: conv.reportMeta
+      });
+      selectedSongFile = saved.file;
+      await refreshState(true);
+      await selectSong(saved.file, wasPlaying);
+      toast("Re-arranged with " + activeProfileId);
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.querySelectorAll("button[data-mute]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const v = Number(b.getAttribute("data-mute"));
+      muted[v] = !muted[v];
+      b.classList.toggle("muted", muted[v]);
+      if (playing) startPlayback(currentSongMs());
+      else drawPianoRoll(playOffsetMs);
+    });
+  });
+  document.querySelectorAll("button[data-solo]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const v = Number(b.getAttribute("data-solo"));
+      soloed[v] = !soloed[v];
+      b.classList.toggle("solo", soloed[v]);
+      if (playing) startPlayback(currentSongMs());
+      else drawPianoRoll(playOffsetMs);
+    });
+  });
+
+  document.getElementById("searchBox").addEventListener("input", renderSongList);
+
+  document.getElementById("btnDeleteSelected").addEventListener("click", async () => {
+    if (checkedFiles.size === 0) return;
+    if (!confirm("Delete " + checkedFiles.size + " selected song(s) from catalog?")) return;
+    const arr = Array.from(checkedFiles);
+    if (arr.includes(selectedSongFile)) { stopPlayback(); selectedSongFile = null; }
+    if (Native) Native.deleteSongs(JSON.stringify(arr));
+    else webFallbackStore.songs = webFallbackStore.songs.filter((x) => !checkedFiles.has(x.file));
+    checkedFiles.clear();
+    await refreshState(true);
+    toast("Deleted selected songs");
+  });
+
+  document.getElementById("btnSaveProfile").addEventListener("click", async () => {
+    const name = prompt("Custom Profile Name:", "My 4-Buzzer Mix");
+    if (!name) return;
+    const desc = prompt("Short Description:", "Custom loudness & shape tuning") || "Custom profile";
+    const options = readControlsOptions();
+    if (Native) {
+      const r = JSON.parse(Native.saveCustomProfile(JSON.stringify({ name, description: desc, options })));
+      if (r.ok) activeProfileId = r.id;
+    } else {
+      const id = "user_" + Date.now().toString(36);
+      webFallbackStore.userProfiles.push({ id, name, description: desc, custom: true, options });
+      activeProfileId = id;
+    }
+    await refreshState(true);
+    toast('Saved profile "' + name + '"');
+  });
+
+  // Buzzer response.json
+  const respInput = document.getElementById("respInput");
+  document.getElementById("btnLoadResp").addEventListener("click", () => {
+    if (Native) Native.pickResponseJson();
+    else respInput.click();
+  });
+  respInput.addEventListener("change", async () => {
+    const f = respInput.files && respInput.files[0];
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      if (Native) {
+        const r = JSON.parse(Native.saveResponseCurveText(txt));
+        if (!r.ok) throw new Error(r.error);
+      } else {
+        const parsed = JSON.parse(txt);
+        webFallbackStore.responseCurve = parsed.notes || parsed;
+      }
+      await refreshState(true);
+      toast("Loaded buzzer response curve");
+    } catch (e) {
+      toast("Invalid response.json: " + e.message);
+    }
+    respInput.value = "";
+  });
+  document.getElementById("btnClearResp").addEventListener("click", async () => {
+    if (Native) Native.clearResponseCurve();
+    else webFallbackStore.responseCurve = null;
+    await refreshState(true);
+    toast("Cleared response curve");
+  });
+
+  // ---- Cloudflare Pages Direct Upload & Cloud Pull Sync ----
+  const logEl = document.getElementById("pubLog");
+  function resetCloudLog(header) {
+    logEl.textContent = header || "";
+  }
+  function appendCloudLog(line) {
+    logEl.textContent += (logEl.textContent ? "\n" : "") + line;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  document.getElementById("syncPill").addEventListener("click", () => switchTab("cloud"));
+  document.getElementById("btnToggleTokenVis").addEventListener("click", (e) => {
+    const inp = document.getElementById("cfgToken");
+    const hide = inp.type === "text";
+    inp.type = hide ? "password" : "text";
+    e.currentTarget.textContent = hide ? "Show" : "Hide";
+  });
+
+  document.getElementById("btnOpenCfTokens").addEventListener("click", () => {
+    const url = "https://dash.cloudflare.com/profile/api-tokens";
+    if (Native) Native.openExternalUrl(url);
+    else window.open(url, "_blank");
+  });
+
+  document.getElementById("btnCopyBaseUrl").addEventListener("click", () => {
+    const u = document.getElementById("cfgUrl").value.trim() ||
+      (appState.publishConfig && appState.publishConfig.baseUrl) || "";
+    if (!u) { toast("Save a project or URL first"); return; }
+    if (Native) Native.copyToClipboard("CHIPTUNE32 BASE_URL", u);
+    else if (navigator.clipboard) navigator.clipboard.writeText(u);
+    toast("Copied URL: " + u);
+  });
+
+  document.getElementById("btnOpenLiveSite").addEventListener("click", () => {
+    const u = document.getElementById("cfgUrl").value.trim() ||
+      (appState.publishConfig && appState.publishConfig.baseUrl) || "";
+    if (!u) { toast("No live Pages URL configured yet"); return; }
+    if (Native) Native.openExternalUrl(u);
+    else window.open(u, "_blank");
+  });
+
+  document.getElementById("btnVerifyToken").addEventListener("click", async () => {
+    if (!Native) { toast("Cloudflare native verification runs inside the Android APK"); return; }
+    if (cloudBusy) return;
+    cloudBusy = true;
+    resetCloudLog("Verifying Cloudflare API Token...");
+    try {
+      const tok = document.getElementById("cfgToken").value.trim();
+      const acc = document.getElementById("cfgAccountId").value.trim();
+      const res = await callNativeCloudAsync(
+        (id) => Native.verifyCloudTokenAsync(id, tok, acc),
+        appendCloudLog
+      );
+      if (!res.ok) {
+        appendCloudLog("Error: " + (res.error || "Verification failed"));
+        toast(res.error || "Verification failed");
+        return;
+      }
+      if (res.accountId) document.getElementById("cfgAccountId").value = res.accountId;
+      appendCloudLog(res.summary || "Token verified.");
+      const projects = Array.isArray(res.projects) ? res.projects : [];
+      const wrap = document.getElementById("discoveredProjectsWrap");
+      const chips = document.getElementById("discoveredProjects");
+      chips.innerHTML = "";
+      if (projects.length > 0) {
+        wrap.style.display = "block";
+        for (const p of projects) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "proj-chip";
+          btn.textContent = p.name + " (" + p.subdomain + ")";
+          btn.addEventListener("click", () => {
+            document.getElementById("cfgProject").value = p.name;
+            document.getElementById("cfgUrl").value = p.baseUrl;
+            document.getElementById("cfgExisting").checked = true;
+            toast("Selected " + p.name);
+          });
+          chips.appendChild(btn);
+        }
+        if (!document.getElementById("cfgProject").value) {
+          const pref = projects.find((x) => x.name.includes("chiptune")) || projects[0];
+          document.getElementById("cfgProject").value = pref.name;
+          document.getElementById("cfgUrl").value = pref.baseUrl;
+        }
+      } else {
+        wrap.style.display = "none";
+      }
+      toast("Cloudflare Token verified!");
+    } finally {
+      cloudBusy = false;
+    }
+  });
+
+  async function saveCloudSettings(autoPull) {
+    const project = document.getElementById("cfgProject").value.trim();
+    const baseUrl = document.getElementById("cfgUrl").value.trim();
+    const accountId = document.getElementById("cfgAccountId").value.trim();
+    const apiToken = document.getElementById("cfgToken").value.trim();
+    const existing = document.getElementById("cfgExisting").checked;
+
+    if (!Native) {
+      webFallbackStore.publishConfig = {
+        project: project || "chiptune-demo",
+        branch: "main",
+        baseUrl: baseUrl || ("https://" + (project || "chiptune-demo") + ".pages.dev/"),
+        accountId,
+        hasApiToken: Boolean(apiToken),
+        maskedToken: apiToken ? "saved" : ""
+      };
+      await refreshState(true);
+      toast("Saved Cloud settings");
+      return true;
+    }
+
+    resetCloudLog("Saving Cloudflare Pages settings...");
+    const res = await callNativeCloudAsync(
+      (id) => Native.saveCloudConfigAsync(id, JSON.stringify({
+        project, baseUrl, accountId, apiToken, existing, autoPull: Boolean(autoPull)
+      })),
+      appendCloudLog
+    );
+    if (!res.ok) {
+      appendCloudLog("Error: " + (res.error || "Failed saving configuration"));
+      toast(res.error || "Failed saving Cloud config");
+      return false;
+    }
+    document.getElementById("cfgToken").value = "";
+    if (res.baseUrl) document.getElementById("cfgUrl").value = res.baseUrl;
+    if (res.project) document.getElementById("cfgProject").value = res.project;
+    if (res.accountId) document.getElementById("cfgAccountId").value = res.accountId;
+    await refreshState(true);
+    toast("Saved Cloud Sync settings!");
+    return true;
+  }
+
+  document.getElementById("btnSaveCloudCfg").addEventListener("click", async () => {
+    if (cloudBusy) return;
+    cloudBusy = true;
+    try {
+      await saveCloudSettings(document.getElementById("cfgExisting").checked);
+    } finally {
+      cloudBusy = false;
+    }
+  });
+
+  async function runCloudPull(mode) {
+    if (!Native) { toast("Cloud Pull runs over native HTTPS inside the Android APK"); return; }
+    if (cloudBusy) return;
+    const hasUnsavedInputs =
+      (!appState.publishConfig && (document.getElementById("cfgProject").value.trim() || document.getElementById("cfgUrl").value.trim()));
+    cloudBusy = true;
+    try {
+      if (hasUnsavedInputs) {
+        const ok = await saveCloudSettings(false);
+        if (!ok) return;
+      } else if (!appState.publishConfig) {
+        switchTab("cloud");
+        toast("Enter your Cloudflare Pages project or .pages.dev URL first");
+        return;
+      }
+      if (mode === "mirror" && !confirm("Mirror Cloud will remove local-only un-uploaded songs so this phone matches your online catalog 1:1. Continue?")) {
+        return;
+      }
+      resetCloudLog("Pulling songs & editable .mid files from Cloudflare Pages (" + mode + ")...");
+      const res = await callNativeCloudAsync((id) => Native.pullCloudAsync(id, mode), appendCloudLog);
+      await refreshState(true);
+      if (res.code === 0) {
+        toast("Synced " + res.remoteSongsCount + " song(s) (" + res.downloadedMidi + " .mid)!");
+        if (window.innerWidth < 920 && activeTab !== "cloud" && appState.songs.length > 0) {
+          switchTab("catalog");
+        }
+      } else if (res.code === 2) {
+        toast("Cloud project has no catalog.txt yet.");
+      } else {
+        switchTab("cloud");
+        toast("Cloud Pull issue — check log in Cloud tab");
+      }
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  async function runCloudPublish() {
+    if (!Native) { toast("Direct Upload runs natively inside the Android APK"); return; }
+    if (cloudBusy) return;
+    if (appState.songs.length === 0) {
+      toast("Convert or pull at least 1 song before uploading.");
+      return;
+    }
+    const typedToken = document.getElementById("cfgToken").value.trim();
+    const typedProj = document.getElementById("cfgProject").value.trim();
+    cloudBusy = true;
+    try {
+      if (typedToken || (!appState.publishConfig && typedProj)) {
+        const ok = await saveCloudSettings(false);
+        if (!ok) return;
+      }
+      if (!appState.publishConfig || !appState.publishConfig.hasApiToken) {
+        switchTab("cloud");
+        toast("Paste your Cloudflare API Token (Pages:Edit) in the Cloud tab first.");
+        return;
+      }
+      switchTab("cloud");
+      resetCloudLog("Starting Direct Upload to Cloudflare Pages (BLAKE3 + .ct + .mid + catalog.txt)...");
+      const res = await callNativeCloudAsync((id) => Native.publishCloudAsync(id, false), appendCloudLog);
+      await refreshState(true);
+      if (res.code === 0) {
+        toast("Published all " + appState.songs.length + " songs to Cloudflare Pages!");
+      } else if (res.code === 2) {
+        toast("Uploaded! Edge CDN still propagating — check log.");
+      } else {
+        toast("Upload failed — see Cloud log for details.");
+      }
+    } finally {
+      cloudBusy = false;
+    }
+  }
+
+  document.getElementById("btnPullTop").addEventListener("click", () => runCloudPull("merge"));
+  document.getElementById("btnPullMerge").addEventListener("click", () => runCloudPull("merge"));
+  document.getElementById("btnPullMirror").addEventListener("click", () => runCloudPull("mirror"));
+  document.getElementById("btnPublishTop").addEventListener("click", runCloudPublish);
+  document.getElementById("btnPublishMain").addEventListener("click", runCloudPublish);
+
+  // Boot!
+  applyProfileToControls(Engine.BUILTIN_PROFILES[0]);
+  refreshState(false).then(() => {
+    // If catalog already has songs on launch, show Catalog tab first on phone!
+    if (window.innerWidth < 920 && appState.songs.length > 0) {
+      switchTab("catalog");
+    }
+  });
+  requestAnimationFrame(renderOledFrame);
+})();
+</script>
+</body>
+</html>

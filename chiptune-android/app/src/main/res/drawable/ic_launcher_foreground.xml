@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Signal Orange Hardware Status LED -->
+    <path
+        android:fillColor="#FF5A1F"
+        android:pathData="M31,31h7v7h-7z" />
+    <!-- 4-Buzzer Semantic Spectrum Bars (Lead, Bass, Counter, Harmony) -->
+    <path
+        android:fillColor="#FF6B2C"
+        android:pathData="M30,45h9v33h-9z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M43,53h9v25h-9z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M56,39h9v39h-9z" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M69,49h9v29h-9z" />
+</vector>

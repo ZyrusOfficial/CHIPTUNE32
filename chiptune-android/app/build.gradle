@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.chiptune32.studio'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.chiptune32.studio"
+        minSdk 26
+        targetSdk 34
+        versionCode 220
+        versionName "2.2.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        encoding = "UTF-8"
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    // Zero external Maven dependencies: pure Android SDK (API 26..34) + self-contained Engine 4 WebView bundle
+}

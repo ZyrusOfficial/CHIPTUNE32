@@ -3,4 +3,5 @@
     <color name="chassis_bg">#0D0F12</color>
     <color name="panel_bg">#14171D</color>
     <color name="signal_orange">#FF5A1F</color>
+    <color name="icon_bg">#232323</color>
 </resources>
